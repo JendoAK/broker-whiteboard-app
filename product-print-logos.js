@@ -9,6 +9,36 @@
   const data = freeze({
   "entries": [
     {
+      "id": "manufacturer-envy",
+      "name": "Envy",
+      "family": "manufacturer",
+      "logos": [
+        {
+          "src": "print-logos/envy.png",
+          "alt": "Envy logo",
+          "widthPt": 120,
+          "heightPt": 60
+        }
+      ]
+    },
+    {
+      "id": "manufacturer-frootjooce",
+      "name": "Lindy's Froot Jooce",
+      "family": "manufacturer",
+      "logos": [
+        {
+          "src": "print-logos/froot-jooce.png",
+          "alt": "Froot Jooce logo",
+          "widthPt": 78.872,
+          "heightPt": 50.4,
+          "cropLeft": 0,
+          "cropRight": 0,
+          "cropTop": 0,
+          "cropBottom": 0
+        }
+      ]
+    },
+    {
       "id": "brand-margherita",
       "name": "Margherita",
       "family": "brand",
@@ -1311,7 +1341,11 @@
     "tastybrands": "manufacturer-tastybrands",
     "brookwoodfarms": "manufacturer-brookwoodfarms",
     "albies": "manufacturer-albies",
-    "snyderslance": "manufacturer-snyderslance"
+    "snyderslance": "manufacturer-snyderslance",
+    "envy": "manufacturer-envy",
+    "frootjooce": "manufacturer-frootjooce",
+    "frootjoce": "manufacturer-frootjooce",
+    "lindysfrootjooce": "manufacturer-frootjooce"
   },
   "brandAliases": {
     "margherita": "brand-margherita",
@@ -1429,5 +1463,5 @@
     if (maker) return result(maker, mode === "automatic" && brand ? "No logo is available for “" + brand + "”; showing the " + maker.name + " manufacturer logo." : mode === "automatic" && key(product.brandType) === "eb" ? "No Exclusive Brand name is recorded; showing the " + maker.name + " manufacturer logo." : "");
     return missing(mode, manufacturer ? "No manufacturer logo is available for “" + manufacturer + "”. Choose a logo or upload your own." : "No manufacturer logo is available. Choose a logo or upload your own.");
   }
-  scope.foodBrokerPrintLogos = Object.freeze({version:"20261118-margherita1",resolve,options});
+  scope.foodBrokerPrintLogos = Object.freeze({version:"20261201-maiyavendors1",resolve,options});
 })(typeof window !== "undefined" ? window : globalThis);

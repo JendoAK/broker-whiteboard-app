@@ -172,10 +172,10 @@
   }
   function refreshFilters() {
     const vendor = $("psVendor").value;
-    const vendors = window.foodBrokerVendors.options([...state.stock, ...state.new].map(p=>p.vendor));
+    const vendors = window.foodBrokerVendors.options([...window.foodBrokerVendors.names(), ...[...state.stock, ...state.new].map(p=>p.vendor)]);
     $("psVendor").innerHTML = '<option value="">All vendors</option>' + vendors.map(v => `<option value="${esc(v)}">${esc(v)}</option>`).join("");
     if (vendors.includes(vendor)) $("psVendor").value = vendor;
-    $("psVendors").innerHTML = window.foodBrokerVendors.names().map(v => `<option value="${esc(v)}"></option>`).join("");
+    $("psVendors").innerHTML = vendors.map(v => `<option value="${esc(v)}"></option>`).join("");
     $("psCategories").innerHTML = uniqueValues(state.stock, "category").map(v => `<option value="${esc(v)}"></option>`).join("");
   }
   function shownProducts() {
