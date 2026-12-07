@@ -308,7 +308,12 @@ function correctContactNames(value, aliases = []) {
     return result;
   }
   if (Array.isArray(value)) return value.map(item => correctContactNames(item,aliases));
-  if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([key,item]) => [key, key === 'previousNames' ? item : correctContactNames(item,aliases)]));
+  if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([key,item]) => {
+    // Renaming a contact must leave editor attribution intact. Rewriting history
+    // on each refresh would queue another save even when no sample fields changed.
+    if (key === 'previousNames' || key === '_activity' || key === '_audit' || key === '_createdAudit') return [key,item];
+    return [key,correctContactNames(item,aliases)];
+  }));
   return value;
 }
 function applyContactNameCorrections() {

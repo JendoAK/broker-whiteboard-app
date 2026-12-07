@@ -8,6 +8,7 @@ const sync = require('../cloud-work-sync.js');
 const root = path.join(__dirname, '..');
 const source = fs.readFileSync(path.join(root, 'app.js'), 'utf8');
 const recoverySource = fs.readFileSync(path.join(root, 'sample-sync-recovery.js'), 'utf8');
+const contactsSource = fs.readFileSync(path.join(root, 'people-contacts.js'), 'utf8');
 const saveSource = source.slice(source.indexOf('function sampleSyncUserValid('), source.indexOf('function mergeCloudSectionValues('));
 const batchSource = source.slice(source.indexOf('async function performCloudSaveSections('), source.indexOf('async function fetchCloudRowSummary('));
 
@@ -199,6 +200,47 @@ test('a sample edit already saved in the cloud adopts the confirmed version with
   assert.equal(s.calls(), 0);
   assert.equal(s.bases.get('samples'), 'revision-b');
   assert.deepEqual(s.context.sampleCloudSnapshots.get('samples').data.value, s.cloudData.value);
+});
+
+test('a contact rename in sample history does not keep requeuing a confirmed save', async () => {
+  const s = setup('samples');
+  const editor = {name: 'Former Name', at: '2026-11-01T12:00:00Z', initials: 'FN'};
+  Object.assign(s.items[0], {_activity: [{...editor, id: 'event'}], _audit: editor});
+  s.cloudData.value = structuredClone(s.items);
+  // An older open tab already wrote the contact alias into its cached history.
+  s.items[0]._activity[0].name = 'Current Name';
+  Object.assign(s.context, {
+    peopleContacts: [{name: 'Current Name', previousNames: ['Former Name']}],
+    getLocalCloudCacheConfig: () => null,
+    scheduleCloudSave(key) {
+      s.context.pendingCloudSections.add(key);
+      s.context.cloudSectionRevisions.set(key, s.context.cloudSectionRevisions.get(key) + 1);
+    }
+  });
+  vm.runInContext(contactsSource, s.context);
+  s.context.renderAfterCloudSync = s.context.applyContactNameCorrections;
+  assert.equal(await s.context.performCloudSaveSections(['samples'], {}), true);
+  assert.equal(s.calls(), 0);
+  assert.equal(s.context.pendingCloudSections.size, 0);
+  assert.equal(s.context.cloudSaveConfirmed, true);
+  assert.equal(s.items[0]._activity[0].name, 'Former Name');
+  assert.equal(s.items[0]._audit.name, 'Former Name');
+});
+
+test('a contact rename still updates current references without changing who made an edit', () => {
+  const s = setup();
+  vm.runInContext(contactsSource, s.context);
+  const changed = s.context.correctContactNames({
+    salesRep: 'Former Name',
+    calls: [{contact: 'Former Name', _audit: {name: 'Former Name'}, _createdAudit: {name: 'Former Name'}}],
+    _activity: [{name: 'Former Name'}], previousNames: ['Former Name']
+  }, [['Former Name', 'Current Name']]);
+  assert.equal(changed.salesRep, 'Current Name');
+  assert.equal(changed.calls[0].contact, 'Current Name');
+  assert.equal(changed.calls[0]._audit.name, 'Former Name');
+  assert.equal(changed.calls[0]._createdAudit.name, 'Former Name');
+  assert.equal(changed._activity[0].name, 'Former Name');
+  assert.equal(changed.previousNames[0], 'Former Name');
 });
 
 test('a failed cloud batch retains the durable retry queue and browser entries', async () => {
