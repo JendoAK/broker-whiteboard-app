@@ -7,6 +7,7 @@ const sync = require('../cloud-work-sync.js');
 
 const root = path.join(__dirname, '..');
 const source = fs.readFileSync(path.join(root, 'app.js'), 'utf8');
+const recoverySource = fs.readFileSync(path.join(root, 'sample-sync-recovery.js'), 'utf8');
 const saveSource = source.slice(source.indexOf('function sampleSyncUserValid('), source.indexOf('function mergeCloudSectionValues('));
 const batchSource = source.slice(source.indexOf('async function performCloudSaveSections('), source.indexOf('async function fetchCloudRowSummary('));
 
@@ -16,6 +17,8 @@ function setup(key = 'contacts', response = {error: {code: 'PT409', message: 'St
     getItem: key => values.get(key) || null, setItem: (key, value) => values.set(key, value), removeItem: key => values.delete(key)};
   const outbox = sync.createOutbox(storage);
   if (key !== 'samples') outbox.keep('test-user', key, [], items);
+  const confirmedSamples = key === 'samples' ? [{...items[0], note: 'Original note'}] : [];
+  const cloudData = {value: structuredClone(confirmedSamples), directoryRevision: 'revision-a'};
   const bases = new Map([[key, 'revision-a']]);
   let calls = 0;
   const section = {key, scope: 'team', label: key, get: () => items, set: value => {items = value;}};
@@ -24,7 +27,7 @@ function setup(key = 'contacts', response = {error: {code: 'PT409', message: 'St
     console: {warn() {}},
     sampleCloudSectionKeys: new Set(['samples']),
     directoryCloudSectionKeys: new Set(['contacts', 'samples']),
-    sampleCloudSnapshots: new Map([['samples', {data: {value: structuredClone(items)}, version: 'revision-a'}]]),
+    sampleCloudSnapshots: new Map([['samples', {data: {value: confirmedSamples}, version: 'revision-a'}]]),
     cloudSectionRevisions: new Map([[key, 0]]),
     pendingCloudSections: new Set([key]),
     cloudSectionConfigs: [section],
@@ -36,7 +39,7 @@ function setup(key = 'contacts', response = {error: {code: 'PT409', message: 'St
     todoStorageKey: 'tasks', taskOutbox: outbox, workCloudBases: sync.createBases(storage),
     peopleContactsStorageKey: 'people', addressBookStorageKey: 'contacts',
     normalizePeopleContact: value => value, normalizeAddressBookEntry: value => value,
-    writeLocalSection() {}, async writeCachedLocalSection() {}, renderAfterCloudSync() {},
+    writeLocalSection() {}, async writeCachedLocalSection() {}, async writeCloudSectionsToLocalStorage() {}, renderAfterCloudSync() {},
     failedLocalSections: new Set(),
     cloudSaveTimer: null,
     cloudSaveConfirmed: false,
@@ -55,10 +58,12 @@ function setup(key = 'contacts', response = {error: {code: 'PT409', message: 'St
     getDirectoryCloudWriteBases: () => bases,
     rememberDirectoryCloudWriteBase: (key, version) => {bases.set(key, version); return true;},
     getCloudConfig: () => section,
+    localStorage: storage,
+    document: {getElementById: () => null},
     window: {
+      addEventListener() {},
       foodBrokerWorkSync: sync,
       foodBrokerBaseAuth: {getCurrentProfile: () => ({role: 'member'}), isPasswordRecovery: () => false},
-      foodBrokerSampleSyncRecovery: {mergeKnown: item => item, clearSection() {}},
       foodBrokerSaveStatus: {recordError() {}},
       clearTimeout() {},
       setTimeout() {return 1;}
@@ -66,16 +71,18 @@ function setup(key = 'contacts', response = {error: {code: 'PT409', message: 'St
   };
   const client = {
     from: () => {const query = {select: () => query, eq: () => query,
-      maybeSingle: async () => ({data: {data: {value: [], directoryRevision: 'revision-a'}}, error: null})}; return query;},
+      maybeSingle: async () => ({data: {data: structuredClone(cloudData)}, error: null})}; return query;},
     rpc: async (...args) => {calls++; return typeof response === 'function' ? response(context, ...args) : response;}
   };
   context.getCloudUser = () => context.user;
   context.getCloudClient = () => client;
   context.expandCloudSectionKeys = keys => keys;
   vm.createContext(context);
+  // Exercise the same comparison and merge logic that the browser loads.
+  vm.runInContext(recoverySource, context);
   vm.runInContext(saveSource + '\n' + batchSource, context);
   const payload = {record_key: key, data: {value: items}};
-  return {context, client, bases, get items() {return items;}, payload, calls: () => calls};
+  return {context, client, bases, cloudData, get items() {return items;}, payload, calls: () => calls};
 }
 
 test('repeated HTTP 409 conflicts preserve the directory edits and retry against a fresh version', async () => {
@@ -91,16 +98,56 @@ test('repeated HTTP 409 conflicts preserve the directory edits and retry against
   assert.equal(s.context.taskOutbox.list('test-user', 'contacts').length, 1);
 });
 
-for (const code of ['PT409', '40001']) {
-  test(`${code} invalidates a stale sample snapshot without discarding browser edits`, async () => {
-    const s = setup('samples', {error: {code, message: 'Stale version'}, status: 409});
-    const before = JSON.stringify(s.items);
-    await assert.rejects(s.context.saveDirectoryCloudPayload(s.client, s.context.user, s.payload, 0), error => error.name === 'DirectorySyncConflictError');
-    assert.equal(s.context.sampleCloudSnapshots.has('samples'), false);
+for (const [code, status] of [['PT409', 409], ['40001', 500]]) {
+  test(`${code} retries from fresh cloud versions and preserves the original sample snapshot and browser edit`, async () => {
+    const attempts = [];
+    const s = setup('samples', (context, name, args) => {
+      assert.equal(name, 'save_team_sample_section');
+      const sample = args.section_value.value[0];
+      attempts.push([args.expected_updated_at, sample.note, sample.status]);
+      // A teammate changes another field before the conditional write reaches the server.
+      s.cloudData.directoryRevision = 'teammate-' + attempts.length;
+      s.cloudData.value[0].status = 'Update ' + attempts.length;
+      return {error: {code, message: 'Stale version'}, status};
+    });
+    const confirmed = structuredClone(s.context.sampleCloudSnapshots.get('samples'));
+    const draft = structuredClone(s.items);
+    await assert.rejects(s.context.saveDirectoryCloudPayload(s.client, s.context.user, s.payload, 0),
+      error => error.name === 'DirectorySyncConflictError' && error.code === code && error.status === status);
+    assert.deepEqual(attempts, [
+      ['revision-a', 'Keep this', ''],
+      ['teammate-1', 'Keep this', 'Update 1'],
+      ['teammate-2', 'Keep this', 'Update 2']
+    ]);
+    assert.deepEqual(s.context.sampleCloudSnapshots.get('samples'), confirmed);
     assert.equal(s.bases.get('samples'), 'revision-a');
-    assert.equal(JSON.stringify(s.items), before);
+    assert.deepEqual(s.items, draft);
   });
 }
+
+test('a successful sample retry saves the browser note together with a teammate’s status', async () => {
+  const versions = [];
+  const s = setup('samples', (context, name, args) => {
+    versions.push(args.expected_updated_at);
+    if (versions.length === 1) {
+      s.cloudData.value[0].status = 'Ordered';
+      s.cloudData.directoryRevision = 'revision-b';
+      return {error: {code: 'PT409', message: 'Stale version'}, status: 409};
+    }
+    s.cloudData.value = structuredClone(args.section_value.value);
+    s.cloudData.directoryRevision = 'revision-c';
+    return {data: {updatedAt: 'revision-c'}, error: null, status: 200};
+  });
+  assert.equal(await s.context.performCloudSaveSections(['samples'], {}), true);
+  assert.deepEqual(versions, ['revision-a', 'revision-b']);
+  assert.equal(s.cloudData.value[0].note, 'Keep this');
+  assert.equal(s.cloudData.value[0].status, 'Ordered');
+  assert.deepEqual(structuredClone(s.items), s.cloudData.value);
+  assert.equal(s.bases.get('samples'), 'revision-c');
+  assert.equal(s.context.sampleCloudSnapshots.get('samples').version, 'revision-c');
+  assert.equal(s.context.pendingCloudSections.has('samples'), false);
+  assert.equal(s.context.cloudSaveConfirmed, true);
+});
 
 test('HTTP status alone identifies a conflict', () => {
   const s = setup();
@@ -110,8 +157,48 @@ test('HTTP status alone identifies a conflict', () => {
 
 test('permission failures keep the sample snapshot and remain permission failures', async () => {
   const s = setup('samples', {error: {code: '42501', message: 'Access denied'}, status: 403});
-  await assert.rejects(s.context.saveDirectoryCloudPayload(s.client, s.context.user, s.payload, 0), error => error.code === '42501' && error.name !== 'DirectorySyncConflictError');
-  assert.equal(s.context.sampleCloudSnapshots.has('samples'), true);
+  const confirmed = structuredClone(s.context.sampleCloudSnapshots.get('samples'));
+  const draft = structuredClone(s.items);
+  await assert.rejects(s.context.saveDirectoryCloudPayload(s.client, s.context.user, s.payload, 0),
+    error => error.code === '42501' && error.status === 403 && error.name !== 'DirectorySyncConflictError');
+  assert.equal(s.calls(), 1);
+  assert.deepEqual(s.context.sampleCloudSnapshots.get('samples'), confirmed);
+  assert.equal(s.bases.get('samples'), 'revision-a');
+  assert.deepEqual(s.items, draft);
+});
+
+test('a denied sample save stays pending until a later save is confirmed', async () => {
+  let denied = true;
+  const attempts = [];
+  const s = setup('samples', (context, name, args) => {
+    attempts.push([args.expected_updated_at, args.section_value.value[0].note]);
+    if (denied) return {error: {code: '42501', message: 'Access denied'}, status: 403};
+    return {data: {updatedAt: 'revision-b'}, error: null, status: 200};
+  });
+  assert.equal(await s.context.performCloudSaveSections(['samples'], {}), false);
+  assert.equal(s.calls(), 1);
+  assert.equal(s.context.lastCloudError, 'Access denied');
+  assert.equal(s.context.pendingCloudSections.has('samples'), true);
+  assert.equal(s.context.cloudSaveConfirmed, false);
+  assert.equal(s.items[0].note, 'Keep this');
+
+  denied = false;
+  assert.equal(await s.context.performCloudSaveSections(['samples'], {}), true);
+  assert.deepEqual(attempts, [['revision-a', 'Keep this'], ['revision-a', 'Keep this']]);
+  assert.equal(s.bases.get('samples'), 'revision-b');
+  assert.equal(s.context.pendingCloudSections.has('samples'), false);
+  assert.equal(s.context.cloudSaveConfirmed, true);
+  assert.equal(s.context.lastCloudError, '');
+});
+
+test('a sample edit already saved in the cloud adopts the confirmed version without another write', async () => {
+  const s = setup('samples');
+  s.cloudData.value = structuredClone(s.items);
+  s.cloudData.directoryRevision = 'revision-b';
+  await s.context.saveDirectoryCloudPayload(s.client, s.context.user, s.payload, 0);
+  assert.equal(s.calls(), 0);
+  assert.equal(s.bases.get('samples'), 'revision-b');
+  assert.deepEqual(s.context.sampleCloudSnapshots.get('samples').data.value, s.cloudData.value);
 });
 
 test('a failed cloud batch retains the durable retry queue and browser entries', async () => {
