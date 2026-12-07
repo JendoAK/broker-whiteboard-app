@@ -19,7 +19,9 @@ function attachContactValueSuggestions(form) {
     [...defaults[key], ...getPeopleDirectory().map(person => person[key])].forEach(value => { if (value?.trim()) values.set(value.trim().toLowerCase(),value.trim()); });
     const list = document.createElement('datalist'); list.id = 'contact-options-' + crypto.randomUUID();
     list.innerHTML = [...values.values()].sort((a,b)=>a.localeCompare(b)).map(value => '<option value="' + escapeAttribute(value) + '"></option>').join('');
-    input.setAttribute('list',list.id); input.placeholder = 'Choose or type a new ' + (key === 'organization' ? 'company' : 'role'); input.after(list);
+    input.after(list);
+    bindSuggestionList(input, list.id);
+    input.placeholder = 'Choose or type a new ' + (key === 'organization' ? 'company' : 'role');
   }
 }
 function peopleContactKey(person) {
@@ -53,9 +55,38 @@ function commitPeopleContacts(next) {
 function persistPeopleContacts() {
   writeLocalSection(peopleContactsStorageKey, peopleContacts);
   scheduleCloudSave(peopleContactsStorageKey);
-  updateSalesRepSuggestions(); renderPeopleContacts();
+  renderPeopleContacts();
 }
-function getPeopleDirectory() {
+function isSalesRepFor(person, group) {
+  return /\bsales\s+rep(?:resentative)?\b/i.test(person.role) &&
+    (group === 'all' || contactMatchesFilter(person.organization ? {organization:person.organization} : person, group));
+}
+
+function matchingSalesReps(value, repGroup) {
+  const names = normalizeStringList(value);
+  if (!names.length) return '';
+  const reps = new Set(getPeopleDirectory({repGroup}).map(person => normalizeOperatorKey(person.name)));
+  return names.filter(name => reps.delete(normalizeOperatorKey(name))).join(', ');
+}
+
+function leadRepsFromNames(names, distributor) {
+  return {
+    salesRep: distributor === 'US Foods' ? matchingSalesReps(names, 'usfoods') : '',
+    syscoSalesRep: distributor === 'Sysco' ? matchingSalesReps(names, 'sysco') : ''
+  };
+}
+
+function getPeopleDirectory({repGroup, contactRole, vendor} = {}) {
+  const scoped = repGroup || contactRole;
+  const vendorKey = name => normalizeOperatorKey(window.foodBrokerVendors.canonical(name));
+  const selectedVendor = vendor && vendorKey(vendor);
+  const matchesField = person => {
+    if (repGroup) return isSalesRepFor(person, repGroup);
+    if (selectedVendor && vendorKey(person.organization) !== selectedVendor) return false;
+    if (contactRole === 'regional') return contactMatchesFilter(person, 'regional');
+    if (contactRole === 'vendor') return Boolean(selectedVendor) || person.category === 'Vendor' || /^vendor contact$/i.test(person.role);
+    return true;
+  };
   const result = new Map();
   const deleted = peopleContacts.filter(person => person.archivedAt);
   const add = value => {
@@ -66,23 +97,38 @@ function getPeopleDirectory() {
     if (deleted.some(item => peopleContactKey(item) === key || (!person.organization && person.name.trim() && normalizeOperatorKey(item.name) === normalizeOperatorKey(person.name)))) return;
     if (!result.has(key)) result.set(key, person);
   };
+  const inferred = [];
+  const addFromHistory = person => {
+    if (!scoped) add(person);
+    else if (matchesField(person)) inferred.push(person);
+  };
+  const addAssignedRep = (name, organization) => addFromHistory({ name, organization, role: 'Sales rep', category: 'Distributor' });
   peopleContacts.forEach(add);
   add({ name: 'Pete McEnaney', organization: 'Sysco', category: 'Distributor', role: 'Sales rep' });
   addressBook.filter(entry => !entry.archivedAt).forEach(entry => {
-    normalizeStringList(entry.usfSalesRep).forEach(name => add({ name, organization: 'US Foods', role: 'Sales rep', category: 'Distributor' }));
-    normalizeStringList(entry.syscoSalesRep).forEach(name => add({ name, organization: 'Sysco', role: 'Sales rep', category: 'Distributor' }));
+    normalizeStringList(entry.usfSalesRep).forEach(name => addAssignedRep(name, 'US Foods'));
+    normalizeStringList(entry.syscoSalesRep).forEach(name => addAssignedRep(name, 'Sysco'));
     [entry.primaryContact, entry.secondaryContact, ...(entry.contacts || [])].filter(Boolean).forEach(contact => add({ ...contact, organization: entry.operation, contact: [contact.email, contact.phone].filter(Boolean).join(' · '), category: 'Operator / Restaurant' }));
   });
   marketVisits.forEach(visit => {
     visit.attendees.forEach(add);
-    visit.calls.filter(call => call.manufacturerContact).forEach(call => add({name:call.manufacturerContact,organization:visit.vendor,category:'Vendor',role:'Vendor contact'}));
-    if (visit.visitorName) add({ name: visit.visitorName, organization: visit.vendor, role: 'Regional manager', category: 'Vendor' });
-    [...visit.salesReps, ...visit.calls.flatMap(call => call.salesReps)].forEach(name => add({ name, role: 'Sales rep', category: 'Distributor' }));
+    visit.calls.filter(call => call.manufacturerContact).forEach(call => addFromHistory({name:call.manufacturerContact,organization:visit.vendor,category:'Vendor',role:'Vendor contact'}));
+    if (visit.visitorName) addFromHistory({ name: visit.visitorName, organization: visit.vendor, role: 'Regional manager', category: 'Vendor' });
+    visit.salesReps.forEach(name => addAssignedRep(name, ''));
+    // Call attendance is mixed. An attendee's name alone doesn't establish a sales role.
+    if (!scoped) visit.calls.flatMap(call => call.salesReps).forEach(name => addAssignedRep(name, ''));
   });
   cards.forEach(card => {
-    normalizeStringList(card.salesRep).forEach(name => add({ name, organization: 'US Foods', role: 'Sales rep', category: 'Distributor' }));
-    normalizeStringList(card.syscoSalesRep).forEach(name => add({ name, organization: 'Sysco', role: 'Sales rep', category: 'Distributor' }));
+    normalizeStringList(card.salesRep).forEach(name => addAssignedRep(name, 'US Foods'));
+    normalizeStringList(card.syscoSalesRep).forEach(name => addAssignedRep(name, 'Sysco'));
   });
+  if (scoped) {
+    // Old free-text assignments must not override a known contact's company or role.
+    const knownNames = new Set(peopleContacts.map(person => normalizeOperatorKey(person.name)));
+    for (const person of result.values()) knownNames.add(normalizeOperatorKey(person.name));
+    inferred.forEach(person => { if (!knownNames.has(normalizeOperatorKey(person.name))) add(person); });
+    return [...result.values()].filter(matchesField).sort((a, b) => a.name.localeCompare(b.name));
+  }
   const known = new Set([...result.values()].filter(p => p.organization && p.name.trim()).map(p => p.name.toLowerCase()));
   return [...result.values()].filter(p => !p.name.trim() && window.foodBrokerContactDirectory.isSchool(p) || p.organization || !known.has(p.name.toLowerCase())).sort((a,b) => a.name.localeCompare(b.name));
 }
@@ -226,25 +272,32 @@ function openPeopleContactForm(person = {}) {
   dialog.showModal();
 }
 
-function attachPeopleSuggestions(input, onPick) {
+function attachPeopleSuggestions(input, onPick, field = () => ({repGroup:input.dataset.repGroup})) {
   if (!input || input.dataset.peopleBound) return;
   input.dataset.peopleBound = 'true';
   const datalist = document.createElement('datalist'); datalist.id = `people-${crypto.randomUUID()}`;
-  input.after(datalist); input.setAttribute('list', datalist.id);
+  input.after(datalist);
+  bindSuggestionList(input, datalist.id);
+  const directory = () => getPeopleDirectory(field());
   const refresh = () => {
-    const value = input.value.split(',').at(-1).trim().toLowerCase();
-    const prefix = input.value.includes(',') ? input.value.slice(0, input.value.lastIndexOf(',') + 1) + ' ' : '';
+    const lastComma = input.value.lastIndexOf(',');
+    const terms = normalizeOperatorKey(input.value.slice(lastComma + 1)).split(' ');
+    const prefix = lastComma < 0 ? '' : input.value.slice(0, lastComma + 1) + ' ';
+    const selected = new Set(normalizeStringList(prefix).map(normalizeOperatorKey));
     const names = new Map();
-    getPeopleDirectory().forEach(person => { if (person.name.trim() && !names.has(person.name) && person.name.toLowerCase().includes(value)) names.set(person.name,person); });
+    directory().forEach(person => {
+      const key = normalizeOperatorKey(person.name);
+      if (key && !selected.has(key) && !names.has(key) && terms.every(term => key.includes(term))) names.set(key, person);
+    });
     datalist.innerHTML = [...names.values()].map(person => `<option value="${escapeAttribute(prefix + person.name)}" label="${escapeAttribute([person.organization,person.role].filter(Boolean).join(' · '))}"></option>`).join('');
   };
   input.addEventListener('input',refresh); input.addEventListener('focus',refresh);
   input.addEventListener('change', () => {
     input.value = correctPeteName(input.value);
-    const matches = getPeopleDirectory().filter(person => person.name.toLowerCase() === input.value.trim().toLowerCase());
-    if (matches.length) onPick?.(matches[0]);
+    if (!onPick) return;
+    const match = directory().find(person => normalizeOperatorKey(person.name) === normalizeOperatorKey(input.value));
+    if (match) onPick(match);
   });
-  refresh();
 }
 
 function correctContactNames(value, aliases = []) {
@@ -307,9 +360,9 @@ window.addEventListener('DOMContentLoaded', () => {
   document.querySelector('#addPeopleContact')?.addEventListener('click',()=>{ setContactsView('contacts'); openPeopleContactForm(); });
   document.querySelector('.contact-filter-buttons')?.addEventListener('click',event=>{const button=event.target.closest('[data-contact-filter]');if(button){activeContactFilter=button.dataset.contactFilter;renderPeopleContacts();}});
   document.querySelector('#peopleContactSearch')?.addEventListener('input',renderPeopleContacts);
-  ['salesRepInput','syscoSalesRepInput'].forEach(id=>attachPeopleSuggestions(document.getElementById(id)));
-  attachPeopleSuggestions(elements.marketSalesReps);
-  attachPeopleSuggestions(elements.marketVisitorName);
-  ['addressUsfSalesRep','addressSyscoSalesRep','nestleSalesRep'].forEach(key => attachPeopleSuggestions(elements[key]));
+  document.querySelectorAll('input[data-rep-group]').forEach(input => attachPeopleSuggestions(input));
+  attachPeopleSuggestions(elements.marketVisitorName, null, () => ({
+    contactRole:'regional', vendor:elements.marketVisitType.value === 'manufacturer' ? elements.marketVisitVendor.value : ''
+  }));
   applyContactNameCorrections(); renderPeopleContacts();
 });

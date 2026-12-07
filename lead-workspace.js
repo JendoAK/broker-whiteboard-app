@@ -272,7 +272,7 @@
     const focusControl=['lead-card-status','lead-save','lead-archive','lead-card-open','lead-card-more'].find(name=>focused?.classList.contains(name));
     const openMenu=board.querySelector('.lead-card-more[aria-expanded=true]')?.closest('.lead-card')?.dataset.leadId;
     const scroll=board.scrollTop;
-    clearLeadDragState();updateSummary();updateAccountSuggestions();updateSalesRepSuggestions();updateVendorControls();updateTimelineSearchSuggestions();
+    clearLeadDragState();updateSummary();updateAccountSuggestions();updateVendorControls();updateTimelineSearchSuggestions();
     if(elements.vendorReportDialog.open||!elements.vendorReportDialog.hidden)renderVendorReport();
     setActiveLeadQuickTile();
     const view=currentView(), range=TaskDates.range(dateRange,undefined,typeof sundayCalendarStart==='function'&&sundayCalendarStart());

@@ -465,7 +465,6 @@ const elements = {
   vendorSuggestions: document.querySelector("#vendorSuggestions"),
   apnSuggestions: document.querySelector("#apnSuggestions"),
   productSearchSuggestions: document.querySelector("#productSearchSuggestions"),
-  salesRepSuggestions: document.querySelector("#salesRepSuggestions"),
   accountNumber: document.querySelector("#accountNumberInput"),
   syscoAccountNumber: document.querySelector("#syscoAccountNumberInput"),
   leadDistributor: document.querySelector("#leadDistributorInput"),
@@ -2442,7 +2441,6 @@ function renderAfterCloudSync() {
   const appScroll = captureAppScroll();
   correctThaiCurryVendor();
   applyContactNameCorrections();
-  updateSalesRepSuggestions();
   // Each section renders when opened. Do not rebuild hidden product tables
   // and editors just because a background sync changed a task or lead.
   const views = [
@@ -3335,7 +3333,6 @@ function render() {
   clearLeadDragState();
   updateSummary();
   updateAccountSuggestions();
-  updateSalesRepSuggestions();
   updateVendorControls();
   updateTimelineSearchSuggestions();
   if (elements.vendorReportDialog.open || !elements.vendorReportDialog.hidden) renderVendorReport();
@@ -4074,6 +4071,16 @@ function closeCalendarDayWindow() {
   elements.calendarDayDialog.close();
 }
 
+// Both static and dynamically created fields use the app menu exclusively.
+function bindSuggestionList(input, listId) {
+  input.dataset.suggestionList = listId;
+  input.removeAttribute("list");
+  input.setAttribute("autocomplete", "off");
+  input.setAttribute("role", "combobox");
+  input.setAttribute("aria-autocomplete", "list");
+  input.setAttribute("aria-expanded", "false");
+}
+
 function setupSuggestionMenus() {
   const menu = document.createElement("div");
   menu.className = "app-suggestion-menu";
@@ -4085,14 +4092,16 @@ function setupSuggestionMenus() {
   let visibleValues = [];
 
   const enhanceInput = (input) => {
-    if (!(input instanceof HTMLInputElement) || input.dataset.suggestionList) return;
+    if (!(input instanceof HTMLInputElement)) return;
     const listId = input.getAttribute("list");
     if (!listId) return;
-    input.dataset.suggestionList = listId;
-    input.removeAttribute("list");
-    input.setAttribute("role", "combobox");
-    input.setAttribute("aria-autocomplete", "list");
-    input.setAttribute("aria-expanded", "false");
+    // A late native list must never replace a filtered contact list.
+    if (input.dataset.peopleBound && input.dataset.suggestionList) {
+      input.removeAttribute("list");
+      return;
+    }
+    if (activeInput === input) hideMenu();
+    bindSuggestionList(input, listId);
   };
 
   const enhanceWithin = (root) => {
@@ -4129,7 +4138,7 @@ function setupSuggestionMenus() {
     const rect = activeInput.getBoundingClientRect();
     const pageGutter = 12;
     const availableWidth = Math.max(280, window.innerWidth - pageGutter * 2);
-    const preferredWidth = window.innerWidth >= 760 ? Math.max(rect.width, 680) : rect.width;
+    const preferredWidth = window.innerWidth >= 760 && !activeInput.dataset.repGroup ? Math.max(rect.width, 680) : rect.width;
     const width = Math.min(preferredWidth, availableWidth);
     const left = Math.min(
       Math.max(pageGutter, rect.left),
@@ -4207,6 +4216,7 @@ function setupSuggestionMenus() {
     visibleValues.forEach((value, index) => {
       const option = document.createElement("button");
       option.type = "button";
+      option.tabIndex = -1;
       option.className = "app-suggestion-option";
       option.setAttribute("role", "option");
       option.setAttribute("aria-selected", "false");
@@ -4224,20 +4234,27 @@ function setupSuggestionMenus() {
 
   enhanceWithin(document);
   new MutationObserver((mutations) => {
-    mutations.forEach((mutation) => mutation.addedNodes.forEach((node) => {
-      if (node instanceof Element) enhanceWithin(node);
-    }));
-  }).observe(document.body, { childList: true, subtree: true });
+    for (const mutation of mutations) {
+      if (mutation.type === "attributes") enhanceInput(mutation.target);
+      else mutation.addedNodes.forEach(node => { if (node instanceof Element) enhanceWithin(node); });
+    }
+    if (activeInput && !activeInput.isConnected) hideMenu();
+  }).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["list"] });
 
   document.addEventListener("focusin", (event) => {
-    if (event.target.id === "dialogTitle") { hideMenu(); return; }
+    if (datePickerInput && event.target !== datePickerInput && !getDatePicker().contains(event.target)) closeDatePicker();
     const input = event.target.closest?.("input[list], input[data-suggestion-list]");
-    if (input?.hasAttribute("data-suggestions-typing")) { hideMenu(); return; }
-    if (input) showMenu(input);
+    if (!input) { if (activeInput) hideMenu(); return; }
+    enhanceInput(input);
+    if (input.hasAttribute("data-suggestions-typing")) { hideMenu(); return; }
+    showMenu(input);
+  });
+  document.addEventListener("focusout", (event) => {
+    if (event.target === activeInput) hideMenu();
   });
   document.addEventListener("input", (event) => {
     const input = event.target.closest?.("input[data-suggestion-list]");
-    if (input) showMenu(input);
+    if (input && input === document.activeElement) showMenu(input);
   });
   document.addEventListener("keydown", (event) => {
     if (event.target !== activeInput || !menu.classList.contains("is-open")) return;
@@ -4262,13 +4279,17 @@ function setupSuggestionMenus() {
   window.addEventListener("resize", positionMenu);
   window.addEventListener("scroll", positionMenu, true);
   document.addEventListener("close", (event) => {
+    // A dialog can reopen before its previous close event is delivered.
+    if (event.target.open) return;
     if (event.target.contains(menu)) hideMenu();
+    if (datePickerInput && event.target.contains(datePickerInput)) closeDatePicker();
   }, true);
 }
 
 function setupDatePicker(input) {
   if (!input || input.dataset.datePickerReady) return;
   input.dataset.datePickerReady = "true";
+  input.autocomplete = "off";
   if (input.type === "date") { input.type = "text"; input.placeholder = "YYYY-MM-DD"; input.pattern = "[0-9]{4}-[0-9]{2}-[0-9]{2}"; }
   input.addEventListener("click", () => openDatePicker(input));
   input.addEventListener("focus", () => openDatePicker(input));
@@ -5218,7 +5239,6 @@ function saveAddressBookEntry() {
   try { commitAddressBook(existing ? addressBook.map((item) => (item.id === id ? entry : item)) : [entry, ...addressBook]); }
   catch (error) { showEntrySaveError(elements.addressBookForm, 'operator'); return false; }
   updateAccountSuggestions();
-  updateSalesRepSuggestions();
   closeAddressBookForm();
   renderAddressBook();
   return true;
@@ -5232,7 +5252,6 @@ function deleteCurrentAddressEntry() {
   addressBook = addressBook.filter((item) => item.id !== id);
   persistAddressBook();
   updateAccountSuggestions();
-  updateSalesRepSuggestions();
   closeAddressBookForm();
   renderAddressBook();
 }
@@ -5249,7 +5268,6 @@ function archiveAddressBookEntry(id) {
   try { commitAddressBook(next); }
   catch (error) { alert('Could not archive this operator. It is still in the operator list. Please retry.'); return false; }
   updateAccountSuggestions();
-  updateSalesRepSuggestions();
   renderAddressBook();
   if (elements.archiveDialog.open) renderArchive();
 }
@@ -5261,7 +5279,6 @@ function restoreAddressBookEntry(id) {
   try { commitAddressBook(next); }
   catch (error) { alert('Could not restore this operator. It is still in Archive. Please retry.'); return false; }
   updateAccountSuggestions();
-  updateSalesRepSuggestions();
   renderAddressBook();
   renderArchive();
 }
@@ -7094,8 +7111,7 @@ function convertMarketOperatorToLead(visit, operatorId, panel) {
     due: currentVisit.endDate || currentVisit.startDate || "",
     status: "New Lead",
     source: "Market Visit",
-    salesRep: distributor === "Sysco" ? "" : currentVisit.salesReps.join(", "),
-    syscoSalesRep: distributor === "Sysco" ? currentVisit.salesReps.join(", ") : "",
+    ...leadRepsFromNames(currentVisit.salesReps, distributor),
     products: products.map((product) => ({
       id: crypto.randomUUID(),
       apn: distributor === "Quality Sales" ? "" : getMarketOperatorProductNumber(product, distributor),
@@ -8735,7 +8751,7 @@ function convertTodoToLead(id, options = {}) {
     due: todo.due || "",
     status: "New Lead",
     source: "Email",
-    salesRep: todo.assignedBy || "",
+    ...leadRepsFromNames(todo.assignedBy, distributor),
     products: todo.vendor
       ? [
           {
@@ -9370,7 +9386,6 @@ function openForm(card) {
   elements.form.reset();
   clearEntrySaveError(elements.form);
   updateAccountSuggestions();
-  updateSalesRepSuggestions();
   elements.cardId.value = card?.id || "";
   elements.dialogTitle.textContent = card ? "Edit Lead" : "Add Lead";
   elements.dialogTitle.setAttribute("tabindex", "-1");
@@ -10738,17 +10753,6 @@ function rebuildTimelineSearchSuggestions() {
   rebuildTimelineSearchSuggestions.version = {};
 }
 
-function getSalesRepDirectory() {
-  return [...new Set(getPeopleDirectory().map(person => person.name))].sort((a,b)=>a.localeCompare(b));
-}
-
-function updateSalesRepSuggestions() {
-  if (!elements.salesRepSuggestions) return;
-  elements.salesRepSuggestions.innerHTML = getSalesRepDirectory()
-    .map((rep) => `<option value="${escapeAttribute(rep)}"></option>`)
-    .join("");
-}
-
 function getVendorNames() {
   return window.foodBrokerVendors.names();
 }
@@ -10808,7 +10812,10 @@ function rebuildLeadProductSuggestions() {
 
 function getInputSuggestionList(input) {
   const id = input?.dataset?.suggestionList || input?.getAttribute?.('list');
-  return (id && document.getElementById(id)) || input?.list || null;
+  if (!id) return input?.list || null;
+  // Two instances of a visit editor can briefly coexist while a dialog closes.
+  const dialog = input.closest?.("dialog");
+  return dialog?.querySelector("datalist#" + CSS.escape(id)) || document.getElementById(id) || input.list || null;
 }
 
 function refreshFocusedSuggestions(event) {
@@ -11083,10 +11090,10 @@ function fillLeadAccountDetails(match) {
     elements.syscoAccountNumber.value = match.syscoAccountNumber;
   }
   if (match?.usfSalesRep && !elements.salesRep.value.trim()) {
-    elements.salesRep.value = match.usfSalesRep;
+    elements.salesRep.value = matchingSalesReps(match.usfSalesRep, "usfoods");
   }
   if (match?.syscoSalesRep && !elements.syscoSalesRep.value.trim()) {
-    elements.syscoSalesRep.value = match.syscoSalesRep;
+    elements.syscoSalesRep.value = matchingSalesReps(match.syscoSalesRep, "sysco");
   }
 }
 

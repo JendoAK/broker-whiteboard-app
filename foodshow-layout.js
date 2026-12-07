@@ -197,8 +197,8 @@ function openFoodshowLead(visitId, conversationId) {
       note:[`From Foodshow: ${visit.name}`,[person.name,person.organization,person.role,person.contact].filter(Boolean).join(' · '),item.notes,item.followUp && `Follow-up: ${item.followUp}`].filter(Boolean).join('\n\n'),
       sourceMarketVisitId:visit.id,sourceFoodshowConversationId:item.id,sourceContactId:item.contactId,sourceOperatorId:item.operatorId,
       priority:'Medium',status:'New Lead',source:'Market Visit',due:'',
-      salesRep: distributor !== 'Sysco' && /sales rep/i.test(person.role) ? person.name : distributor === 'Quality Sales' ? '' : operator?.usfSalesRep || '',
-      syscoSalesRep: distributor === 'Quality Sales' ? '' : distributor === 'Sysco' && /sales rep/i.test(person.role) ? person.name : operator?.syscoSalesRep || '',
+      salesRep: distributor === 'US Foods' && isSalesRepFor(person, 'usfoods') ? person.name : distributor === 'Quality Sales' ? '' : matchingSalesReps(operator?.usfSalesRep, 'usfoods'),
+      syscoSalesRep: distributor === 'Sysco' && isSalesRepFor(person, 'sysco') ? person.name : distributor === 'Quality Sales' ? '' : matchingSalesReps(operator?.syscoSalesRep, 'sysco'),
       products:item.interests.map(snapshot => {const product = currentProducts.find(product => product.id === snapshot.id) || snapshot;const number = getMarketOperatorProductNumber(product, distributor);return {id:crypto.randomUUID(),apn:distributor === 'Quality Sales' ? '' : number,distributorNumber:distributor === 'Quality Sales' ? number : '',description:product.description,vendor:product.vendor};}),
       attachments:[],vendorReports:{},createdAt:new Date().toISOString(),archivedAt:'',deletedAt:''});
     const previous = cards;cards=[lead,...cards];if(!persist()){cards=previous;return false;}

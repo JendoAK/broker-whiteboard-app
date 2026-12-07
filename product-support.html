@@ -170,7 +170,7 @@
   </div>
   <dialog id="psProductDialog" aria-labelledby="psProductDialogTitle"><form id="psProductForm"><div class="form-header"><div><p class="eyebrow">Shared product</p><h2 id="psProductDialogTitle">Product</h2></div><button type="button" data-close-dialog class="icon-button" aria-label="Close product">×</button></div><p class="ps-hint" id="psProductHelp"></p><input type="hidden" name="id" /><div class="ps-form-grid">
     <label class="ps-span-two"><span>Product description</span><input name="description" required maxlength="500" /></label>
-    <label><span>Vendor / manufacturer</span><input name="vendor" required maxlength="160" list="psVendors" /></label><datalist id="psVendors"></datalist>
+    <label><span>Vendor / manufacturer</span><input name="vendor" required maxlength="160" list="psVendors" autocomplete="off" /></label><datalist id="psVendors"></datalist>
     <label data-stock-field><span>Distributor / list</span><select name="distributor" id="psProductDistributor"><option>US Foods Anchorage</option><option>US Foods Southeast</option><option>Sysco</option><option>Linford</option><option>Quality Sales</option><option>Other</option><option>Not stocked</option><option value="K12">K12 · combined school list</option></select></label>
     <label data-stock-field id="psK12SupplierField" hidden><span>Supplied through</span><select name="k12Supplier" id="psProductK12Supplier"><option value="">Choose the real supplier…</option><option>US Foods Anchorage</option><option>US Foods Southeast</option><option>Sysco</option><option>Linford</option><option>Quality Sales</option><option>Other</option><option>Not stocked</option></select></label>
     <label data-stock-field class="ps-product-k12-check"><input type="checkbox" name="includeK12" id="psProductK12" />Include in K12 school products</label><p id="psK12ProductHint" class="ps-hint ps-span-two" hidden>K12 combines products from different suppliers. The real supplier and each item number stay with the product.</p>
@@ -178,10 +178,10 @@
     <label><span>Packaging</span><input name="packaging" maxlength="160" /></label>
     <div id="psProductNumberFields" class="ps-product-number-fields ps-span-two"><label id="psProductApnField"><span>US Foods APN</span><input name="apn" maxlength="80" inputmode="text" /></label><label id="psProductSupcField"><span>Sysco SUPC</span><input name="supc" maxlength="80" inputmode="text" /></label><label id="psProductItemField"><span id="psProductItemLabel">Distributor item number</span><input name="distributorNumber" maxlength="100" /></label></div><details id="psOtherProductNumbers" class="ps-span-two" hidden><summary>Other distributor numbers (optional)</summary><div id="psOtherProductNumberFields" class="ps-product-number-fields"></div></details>
     <label><span>GTIN</span><input name="gtin" maxlength="100" /></label>
-    <label><span>Storage</span><input name="storage" maxlength="100" list="psStorage" /></label><datalist id="psStorage"><option>Frozen</option><option>Chill</option><option>Dry</option></datalist>
+    <label><span>Storage</span><input name="storage" maxlength="100" list="psStorage" autocomplete="off" /></label><datalist id="psStorage"><option>Frozen</option><option>Chill</option><option>Dry</option></datalist>
     <label><span>Brand name</span><input name="brandName" maxlength="160" /></label>
     <label><span>Brand type</span><input name="brandType" maxlength="100" /></label>
-    <label><span>Category</span><input name="category" maxlength="100" list="psCategories" /></label><datalist id="psCategories"></datalist>
+    <label><span>Category</span><input name="category" maxlength="100" list="psCategories" autocomplete="off" /></label><datalist id="psCategories"></datalist>
     <label data-new-field class="ps-span-two"><span>Product notes</span><textarea name="notes" rows="3" maxlength="10000"></textarea></label>
     <div data-stock-field class="ps-span-two ps-attachments"><div class="ps-section-heading"><h3>Product documents</h3><label class="ps-file-label">+ Add files<input id="psFileInput" type="file" accept=".pdf,.png,.jpg,.jpeg,.webp,.gif,.txt,.csv,.docx,.xlsx,.pptx" multiple /></label></div><p class="ps-hint">Specsheets, coupons and product documents · up to 4 MB per file.</p><div id="psAttachments"></div></div>
   </div><p id="psProductStatus" role="status" class="ps-status"></p><details id="psProductError" class="ps-error" hidden><summary>Error details</summary><pre></pre></details><div class="ps-dialog-actions"><button type="button" data-close-dialog>Cancel</button><button type="submit" id="psSaveProduct" class="primary-action">Save product</button></div></form></dialog>
@@ -195,7 +195,7 @@
   <script src="product-print-logos.js?v=20261201-maiyavendors1"></script>
   <script src="print-logo-library.js?v=20261118-printstudio1"></script>
   <script src="product-support-labels.js?v=20261118-eventprint2"></script>
-  <script src="contact-directory-model.js?v=20261029-contactcards1"></script><script src="support-directory.js?v=20261104-syncfix1"></script><script src="support-samples.js?v=20261104-syncfix1"></script><script src="product-support.js?v=20261201-maiyavendors1"></script>
+  <script src="contact-directory-model.js?v=20261029-contactcards1"></script><script src="support-directory.js?v=20261207-suggestions2"></script><script src="support-samples.js?v=20261104-syncfix1"></script><script src="product-support.js?v=20261201-maiyavendors1"></script>
 </body>
 </html>
 

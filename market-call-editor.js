@@ -62,7 +62,7 @@ function openMarketCallEditor(visitId, callId, newKind = "") {
   const form = dialog.querySelector("form");
   const operatorInput = form.elements.namedItem("operatorName");
   if (operatorInput) {
-    operatorInput.setAttribute("list", "marketCallOperatorSuggestions");
+    bindSuggestionList(operatorInput, "marketCallOperatorSuggestions");
     form.insertAdjacentHTML("beforeend", `<datalist id="marketCallOperatorSuggestions">${renderMarketOperatorSuggestionOptions()}</datalist>`);
   }
   // Permit an existing out-of-range date to be corrected without making it invalid merely on open.
@@ -74,7 +74,8 @@ function openMarketCallEditor(visitId, callId, newKind = "") {
   dialog.querySelector("[data-delete-call-edit]")?.addEventListener("click", deleteMarketCallEdit);
   setupDatePicker(form.elements.namedItem("date"));
   form.addEventListener("submit", saveMarketCallEdit);
-  ['salesReps','manufacturerContact'].forEach(name => attachPeopleSuggestions(dialog.querySelector(`[name=${name}]`)));
+  attachPeopleSuggestions(form.elements.namedItem('salesReps'));
+  attachPeopleSuggestions(form.elements.namedItem('manufacturerContact'), null, () => ({contactRole:'vendor', vendor:visit.vendor}));
   dialog.showModal();
 }
 
