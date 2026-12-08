@@ -1,3 +1,20 @@
+@media screen {
+  .visit-entry-dialog .visit-search-summary {
+    margin: 8px 0 0; font-size: 13px; font-weight: 700; color: #385d55;
+  }
+  .visit-entry-dialog .visit-choice-heading {
+    position: sticky; top: 0; z-index: 1; margin: 0; padding: 9px 12px;
+    background: #e2efe9; color: #1b534d; border-bottom: 1px solid #bcd2c9;
+    font-size: 14px; font-weight: 750;
+  }
+  .visit-entry-dialog .visit-product-choices {overscroll-behavior: contain; scroll-padding-top: 44px;}
+  .visit-entry-dialog .visit-product-choice {overflow-wrap: anywhere; cursor: pointer;}
+  .visit-entry-dialog .visit-product-choice:has(input:checked) {background: #fff5cd;}
+  .visit-entry-dialog [data-more-visit-products] {display: block; margin: 12px auto;}
+  .visit-entry-dialog [data-more-visit-products][hidden] {display: none;}
+  .visit-entry-dialog [data-product-overview-list] [hidden] {display: none !important;}
+}
+
 /* Give the visit's product lineup more room without changing printed lists. */
 @media screen {
   .compact-visit-lists:not(.kitchen-lists) {

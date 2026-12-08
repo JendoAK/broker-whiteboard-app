@@ -103,46 +103,150 @@ function createVisitDialog(title) {
   return dialog;
 }
 
+function getVisitProductPickerCandidates(visit) {
+  const source = visit.type === "manufacturer" && visit.vendor ? getProductsByVendor(visit.vendor) : stockProducts;
+  const alreadyAdded = new Set(visit.newProductIds);
+  const library = eventProducts.filter(product => !alreadyAdded.has(product.id));
+  const preferred = window.foodBrokerWorkspace?.getDefaultDistributor?.() ?? "US Foods";
+  return window.foodBrokerProducts.visitChoices(source, library, getMarketVisitProducts(visit), stockProducts,
+    product => preferred && distributorMatchesStock(product, preferred));
+}
+
+// Keep the search index local to one open dialog. Stock edits, sync and visit
+// changes replace their source arrays, so a new source invalidates the index.
+function createVisitProductIndex(visitId, loadProducts) {
+  let sources, index;
+  return function read() {
+    const visit = marketVisits.find(item => item.id === visitId);
+    const preferred = window.foodBrokerWorkspace?.getDefaultDistributor?.() ?? "US Foods";
+    const next = [stockProducts, stockProducts.length, eventProducts, eventProducts.length, visit, visit?.type,
+      visit?.vendor, visit?.productIds, visit?.newProductIds, visit?.productIds?.length, visit?.newProductIds?.length, preferred];
+    if (!sources || next.some((value, i) => value !== sources[i])) {
+      const products = visit ? loadProducts(visit) : [];
+      const headings = [preferred ? preferred + " stock list" : "Stocked products", "Other stock lists", "New products"];
+      const rows = products.map(product => ({
+        product, text: normalizeProductSearchText(window.foodBrokerProducts.searchable(product)),
+        group: product.isNewEventProduct ? 2 : preferred && !distributorMatchesStock(product, preferred) ? 1 : 0
+      }));
+      index = {visit, preferred, headings, rows};
+      sources = next;
+    }
+    return index;
+  };
+}
+
 function openVisitProductsDialog(visitId) {
   if (!marketVisits.some(visit => visit.id === visitId)) return;
   const dialog = createVisitDialog("Add products");
   const body = dialog.querySelector("[data-visit-entry-body]");
-  body.innerHTML = `<div class="section-label-row"><p>Choose stocked products or shared new products.</p><button class="primary-action" type="button" data-create-visit-product>+ New product</button></div><label><span>Search products, vendor, brand, storage, MF#, APN or SUPC</span><input type="search" data-visit-product-filter /></label><div class="visit-product-choices"></div><p data-visit-product-message role="status"></p><div class="form-actions"><button class="ghost-action" type="button" data-products-done>Done</button><button class="primary-action" type="button" data-save-visit-products>Add selected products</button></div>`;
+  body.innerHTML = `<div class="section-label-row"><p data-visit-stock-order></p><button class="primary-action" type="button" data-create-visit-product>+ New product</button></div>
+    <label><span>Search products, vendor, brand, storage, MF#, APN or SUPC</span><input type="search" data-visit-product-filter /></label>
+    <p class="visit-search-summary" role="status"></p>
+    <div class="visit-product-choices"><button type="button" class="ghost-action" data-more-visit-products>Show more products</button></div>
+    <p data-visit-product-message role="status"></p>
+    <div class="form-actions"><button class="ghost-action" type="button" data-products-done>Done</button><button class="primary-action" type="button" data-save-visit-products>Add selected products</button></div>`;
   const selected = new Set();
-  const renderChoices = () => {
-    const visit = marketVisits.find(item => item.id === visitId);
-    const query = normalizeProductSearchText(body.querySelector("input").value);
-    const candidates = visit ? getVisitProductPickerCandidates(visit).filter(product => !query || normalizeProductSearchText(window.foodBrokerProducts.searchable(product)).includes(query)) : [];
-    body.querySelector(".visit-product-choices").innerHTML = candidates.map(product => `<label class="visit-product-choice"><input type="checkbox" value="${escapeAttribute(product.id)}" ${selected.has(product.id) ? "checked" : ""} /><span><strong>${escapeHtml(product.description)}</strong><small>${escapeHtml([product.isNewEventProduct ? "New · Not yet stocked" : "Stocked", formatVisitProductCodes(product), product.vendor, product.brandName && `Brand: ${product.brandName}`, product.storage && `Storage: ${product.storage}`, product.packaging].filter(Boolean).join(" · "))}</small></span></label>`).join("") || `<p>No matching products available to add. Use New product to create one.</p>`;
-    body.querySelectorAll("input[type=checkbox]").forEach(input => input.onchange = () => { if (input.checked) selected.add(input.value); else selected.delete(input.value); });
+  const read = createVisitProductIndex(visitId, getVisitProductPickerCandidates);
+  const input = body.querySelector("[data-visit-product-filter]");
+  const list = body.querySelector(".visit-product-choices");
+  const more = list.querySelector("[data-more-visit-products]");
+  const message = body.querySelector("[data-visit-product-message]");
+  const summary = body.querySelector(".visit-search-summary");
+  let current, matches = [], shown = 0;
+  const updateSummary = () => {
+    summary.textContent = matches.length.toLocaleString() + (matches.length === 1 ? " result" : " results") + " · " + selected.size + " selected";
   };
-  body.querySelector("[data-visit-product-filter]").oninput = renderChoices;
+  // Always search the entire catalog. Only build the next batch of checkboxes
+  // when the user scrolls near it or activates the keyboard-accessible button.
+  function appendChoices() {
+    if (shown >= matches.length) return;
+    const end = Math.min(shown + 40, matches.length);
+    let html = "";
+    for (; shown < end; shown++) {
+      const {product, group} = matches[shown];
+      if (group !== matches[shown - 1]?.group) html += `<h3 class="visit-choice-heading">${escapeHtml(current.headings[group])}</h3>`;
+      const details = [product.isNewEventProduct ? "New · Not yet stocked" : "Stocked", !product.isNewEventProduct && product.distributor,
+        formatVisitProductCodes(product), product.vendor, product.brandName && "Brand: " + product.brandName,
+        product.storage && "Storage: " + product.storage, product.packaging].filter(Boolean).join(" · ");
+      html += `<label class="visit-product-choice"><input type="checkbox" value="${escapeAttribute(product.id)}" ${selected.has(product.id) ? "checked" : ""} /><span><strong>${escapeHtml(product.description)}</strong><small>${escapeHtml(details)}</small></span></label>`;
+    }
+    more.insertAdjacentHTML("beforebegin", html);
+    more.hidden = shown >= matches.length;
+  }
+  function renderChoices() {
+    const index = read();
+    const query = normalizeProductSearchText(input.value);
+    const results = query ? index.rows.filter(row => row.text.includes(query)) : index.rows;
+    if (current === index && results.length === matches.length && results.every((row, i) => row === matches[i])) {
+      list.scrollTop = 0;
+      return;
+    }
+    if (current !== index) {
+      current = index;
+      body.querySelector("[data-visit-stock-order]").textContent = current.preferred
+        ? current.preferred + " stock first. Search all stock lists and new products."
+        : "Choose stocked products or shared new products.";
+      if (selected.size) {
+        const available = new Set(current.rows.map(row => row.product.id));
+        for (const id of selected) {
+          if (available.has(id)) continue;
+          selected.delete(id);
+          const equivalent = current.rows.find(row => row.product.aliasProductIds?.includes(id));
+          if (equivalent) selected.add(equivalent.product.id);
+          else message.textContent = "A selected product is no longer available. Please check your selections.";
+        }
+      }
+    }
+    matches = results;
+    shown = 0;
+    list.replaceChildren(more);
+    more.hidden = true;
+    if (matches.length) appendChoices();
+    else more.insertAdjacentHTML("beforebegin", "<p>No matching products available to add. Use New product to create one.</p>");
+    list.scrollTop = 0;
+    updateSummary();
+  }
+  list.addEventListener("change", event => {
+    const box = event.target;
+    if (!box.matches('input[type="checkbox"]')) return;
+    if (box.checked) selected.add(box.value);
+    else selected.delete(box.value);
+    message.textContent = "";
+    updateSummary();
+  });
+  list.addEventListener("scroll", () => {
+    if (list.scrollHeight - list.scrollTop - list.clientHeight < 160) appendChoices();
+  }, {passive: true});
+  more.onclick = () => {
+    const previous = more.previousElementSibling;
+    appendChoices();
+    const first = previous?.nextElementSibling;
+    (first?.matches("h3") ? first.nextElementSibling : first)?.querySelector("input")?.focus();
+  };
+  input.oninput = renderChoices;
+  const refresh = () => { if (read() !== current) renderChoices(); };
+  input.addEventListener("focus", refresh);
+  window.addEventListener("foodbrokerbase:workspace", refresh);
+  dialog.addEventListener("close", () => window.removeEventListener("foodbrokerbase:workspace", refresh));
   body.querySelector("[data-products-done]").onclick = () => dialog.close();
   body.querySelector("[data-create-visit-product]").onclick = () => openNewVisitProductDialog(visitId, product => {
     renderChoices();
-    body.querySelector("[data-visit-product-message]").textContent = `${product.description} added to this visit and the shared new-product library.`;
+    message.textContent = `${product.description} added to this visit and the shared new-product library.`;
   });
   body.querySelector("[data-save-visit-products]").onclick = () => {
-    const visit = marketVisits.find(item => item.id === visitId);
-    if (!visit) return;
-    const candidates = getVisitProductPickerCandidates(visit);
-    const available = new Set(candidates.map(product => product.id));
-    const added = [...selected].filter(id => available.has(id));
-    if (!added.length) { body.querySelector("[data-visit-product-message]").textContent = "Select at least one product to add."; return; }
-    const newIds = new Set(candidates.filter(product => product.isNewEventProduct).map(product => product.id));
+    refresh();
+    const visit = current.visit;
+    if (!visit) { message.textContent = "This visit is no longer available."; return; }
+    const added = [...selected];
+    if (!added.length) { message.textContent = "Select at least one product to add."; return; }
+    const newIds = new Set(current.rows.filter(row => row.product.isNewEventProduct).map(row => row.product.id));
     updateMarketVisit(visit.id, { productIds: [...visit.productIds, ...added.filter(id => !newIds.has(id))], newProductIds: [...visit.newProductIds, ...added.filter(id => newIds.has(id))] });
     dialog.close();
   };
   renderChoices();
   dialog.showModal();
-  body.querySelector("input").focus();
+  input.focus();
   return dialog;
-}
-
-function getVisitProductPickerCandidates(visit) {
-  const upcoming = eventProducts.filter(product => !isEventProductLocked(product) && !visit.newProductIds.includes(product.id)).map(product => resolveEventProduct(product.id)).filter(Boolean);
-  const selected = getMarketVisitProducts(visit);
-  return window.foodBrokerProducts.choices([...getMarketProductCandidates(visit), ...upcoming], stockProducts).filter(product => !selected.some(item => window.foodBrokerProducts.same(product, item)));
 }
 
 function openNewVisitProductDialog(visitId, onSave) {
@@ -226,28 +330,82 @@ function openVisitProductOverview(visitId) {
   dialog.style.width = "min(1100px, 94vw)";
   const body = dialog.querySelector('[data-visit-entry-body]');
   body.innerHTML = '<p>Click a product for details and stock options. New products have an Edit button.</p><input type="search" aria-label="Search event products" placeholder="Search product, brand, storage or product code" style="width:100%;margin-bottom:12px"><div data-product-overview-list></div>';
-  const render = () => {
-    const visit = marketVisits.find(item => item.id === visitId);
-    const query = body.querySelector('input').value.toLowerCase();
-    const products = visit ? getMarketVisitProducts(visit).filter(product => window.foodBrokerProducts.searchable(product).toLowerCase().includes(query)) : [];
-    body.querySelector('[data-product-overview-list]').innerHTML = renderVisitVendorGroups(products, product => (visit.type === 'testkitchen' ? '<div class="kitchen-product-with-note">' : '') + renderEventSelectedProduct(product, { visitId: visit.id, removeAttribute: 'data-overview-remove' }) + renderKitchenProductNote(visit, product) + (visit.type === 'testkitchen' ? '</div>' : ''), visit.type === 'testkitchen') || '<p>No matching products.</p>';
-    body.querySelectorAll('[data-overview-remove]').forEach(button => button.onclick = () => {
-      const product = products.find(item => item.id === button.dataset.overviewRemove);
-      const current = marketVisits.find(item => item.id === visitId);
-      if (!current || !product) return;
-      const aliases = new Set([product.id, ...(product.aliasProductIds || [])]);
-      updateMarketVisit(current.id, {
-        productIds: current.productIds.filter(id => !aliases.has(id)),
-        newProductIds: current.newProductIds.filter(id => !aliases.has(id)),
-        operatorLinks: current.operatorLinks.map(link => ({...link, productIds:link.productIds.filter(id => !aliases.has(id))})),
-        calls: current.calls.map(call => ({...call, productIds:call.productIds.filter(id => !aliases.has(id))}))
-      });
-      render();
+  const read = createVisitProductIndex(visitId, getMarketVisitProducts);
+  const input = body.querySelector('input[type=search]');
+  const list = body.querySelector('[data-product-overview-list]');
+  let index, groups, rowsById;
+  function buildRows(next) {
+    index = next;
+    const {rows, visit, headings} = index;
+    const kitchen = visit?.type === 'testkitchen';
+    rowsById = new Map(rows.map(row => [row.product.id, row]));
+    list.innerHTML = headings.map((heading, group) => {
+      const products = rows.filter(row => row.group === group).map(row => row.product);
+      if (!products.length) return '';
+      const renderRow = product => (kitchen ? '<div class="kitchen-product-with-note">' : '') +
+        renderEventSelectedProduct(product, {visitId, removeAttribute: 'data-overview-remove'}) +
+        renderKitchenProductNote(visit, product) + (kitchen ? '</div>' : '');
+      return '<section data-stock-section><h3 class="visit-choice-heading">' + escapeHtml(heading) + '</h3>' +
+        renderVisitVendorGroups(products, renderRow, kitchen) + '</section>';
+    }).join('') + '<p data-empty-overview hidden>No matching products.</p>';
+    groups = Array.from(list.querySelectorAll('[data-stock-section]'), section => ({
+      section,
+      vendors: Array.from(section.querySelectorAll('.visit-vendor-group'), vendor => ({
+        vendor,
+        items: Array.from(vendor.querySelectorAll('[data-overview-remove]'), button => ({
+          text: rowsById.get(button.dataset.overviewRemove).text,
+          element: button.closest(kitchen ? '.kitchen-product-with-note' : '.event-product-row')
+        }))
+      }))
+    }));
+  }
+  function render() {
+    const next = read();
+    if (index !== next) buildRows(next);
+    const query = normalizeProductSearchText(input.value);
+    let found = false;
+    for (const {section, vendors} of groups) {
+      let inSection = false;
+      for (const {vendor, items} of vendors) {
+        let inVendor = false;
+        for (const {element, text} of items) {
+          const match = !query || text.includes(query);
+          if (element.hidden === match) element.hidden = !match;
+          if (match) inVendor = true;
+        }
+        vendor.hidden = !inVendor;
+        if (inVendor) inSection = true;
+      }
+      section.hidden = !inSection;
+      if (inSection) found = true;
+    }
+    list.querySelector('[data-empty-overview]').hidden = found;
+  }
+  list.addEventListener('click', event => {
+    const button = event.target.closest('[data-overview-remove]');
+    if (!button) return;
+    const next = read();
+    if (next !== index) render();
+    const product = rowsById.get(button.dataset.overviewRemove)?.product;
+    const current = index.visit;
+    if (!current || !product) return;
+    const aliases = new Set([product.id, ...(product.aliasProductIds || [])]);
+    updateMarketVisit(current.id, {
+      productIds: current.productIds.filter(id => !aliases.has(id)),
+      newProductIds: current.newProductIds.filter(id => !aliases.has(id)),
+      operatorLinks: current.operatorLinks.map(link => ({...link, productIds:link.productIds.filter(id => !aliases.has(id))})),
+      calls: current.calls.map(call => ({...call, productIds:call.productIds.filter(id => !aliases.has(id))}))
     });
-  };
-  body.querySelector('input').addEventListener('input',render);
+    render();
+  });
+  input.addEventListener('input', render);
+  input.addEventListener('focus', render);
   document.addEventListener('event-product-saved', render);
-  dialog.addEventListener('close', () => document.removeEventListener('event-product-saved', render));
+  window.addEventListener('foodbrokerbase:workspace', render);
+  dialog.addEventListener('close', () => {
+    document.removeEventListener('event-product-saved', render);
+    window.removeEventListener('foodbrokerbase:workspace', render);
+  });
   render(); dialog.showModal();
 }
 document.addEventListener('click', event => {

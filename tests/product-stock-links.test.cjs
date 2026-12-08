@@ -173,3 +173,93 @@ test('reopening a search after an unrelated render keeps the existing options an
  s.c.leadProductSuggestionsDirty=true;
  assert.equal(s.c.readSuggestions(input),first);assert.equal(s.c.leadProductSuggestionsDirty,false);
 });
+
+function visitSearchSetup() {
+ const {c}=setup();
+ const visits=fs.readFileSync(path.join(root,'market-visit-layout.js'),'utf8');
+ const events=fs.readFileSync(path.join(root,'market-events.js'),'utf8');
+ vm.runInContext(part(app,'normalizeProductSearchText')+'\n'+part(visits,'createVisitProductIndex')+'\n'+part(events,'resolveEventProduct'),c);
+ let preferred='US Foods',builds=0;
+ c.window.foodBrokerWorkspace={getDefaultDistributor:()=>preferred};
+ const visit={id:'visit',type:'personal',vendor:'',productIds:[],newProductIds:[]};
+ c.marketVisits=[visit];
+ c.stockProducts.push(
+  {id:'south',vendor:'Test Bakery',description:'Zucchini bread',distributor:'US Foods Southeast',manufacturerNumber:'BB-901'},
+  {id:'other-apn',vendor:'Test Bakery',description:'Apple bread',distributor:'Sysco',supc:'012345',apn:'123123'}
+ );
+ c.eventProducts=[
+  {id:'new',distributor:'Not stocked',description:'New bread',vendor:'Test Bakery',apn:'100004'},
+  {id:'linked',linkedStockId:'usf',description:'Old avocado'},
+  {id:'locked',stockLockedAt:'2026-12-07',description:'Previously stocked'},
+  {id:'matched',distributor:'Not stocked',vendor:'Simplot',manufacturerNumber:'MF100',description:'Duplicate avocado'}
+ ];
+ const read=c.createVisitProductIndex('visit',current=>{builds++;return c.getVisitProductPickerCandidates(current);});
+ return {c,visit,read,builds:()=>builds,set:value=>{preferred=value;},ids:()=>Array.from(read().rows,row=>row.product.id)};
+}
+
+test('visit search ranks actual US Foods stock ahead of other APNs and unstocked products',()=>{
+ const s=visitSearchSetup(),ids=s.ids();
+ assert.deepEqual(ids.slice(0,2),['usf','south']);
+ assert.ok(ids.indexOf('other-apn')>1);
+ assert.equal(ids.at(-1),'new');
+ assert.deepEqual(Array.from(s.read().rows,r=>r.group),[0,0,1,1,1,2]);
+ assert.equal(s.read().headings[0],'US Foods stock list');
+ assert.match(s.read().rows[0].text,/770001/);
+ assert.ok(!ids.some(id=>['sysco','linked','locked','matched'].includes(id)));
+});
+
+test('the visit picker retains the workspace stock record for shared items and respects other workspaces',()=>{
+ const s=visitSearchSetup();
+ s.set('Sysco');assert.deepEqual(s.ids().slice(0,2).sort(),['other-apn','sysco']);
+ assert.match(s.read().rows.find(row=>row.product.id==='sysco').text,/110001/);
+ s.set('Quality Sales');assert.equal(s.ids()[0],'quality');
+ s.set('');assert.equal(s.read().headings[0],'Stocked products');
+ assert.equal(s.ids().at(-1),'new');assert.ok(s.read().rows.slice(0,-1).every(r=>r.group===0));
+});
+
+test('typing and clearing searches reuse one index, including matches far past the first batch',()=>{
+ const s=visitSearchSetup();
+ s.c.stockProducts.push(...Array.from({length:180},(_,i)=>({id:'r'+i,distributor:'US Foods Anchorage',description:'Roll '+i,apn:'880'+i})));
+ const first=s.read();
+ for(const value of ['r','ro','rol','roll','roll 1','roll 17','roll 179','','770001']){
+  const next=s.read();
+  assert.equal(next,first);
+  assert.ok(next.rows.some(row=>row.text.includes(value)));
+ }
+ assert.equal(s.builds(),1);
+ assert.ok(first.rows.findIndex(r=>r.product.id==='r179')>40);
+});
+
+test('open visit searches refresh after stock sync, shared product changes and selection changes',()=>{
+ const s=visitSearchSetup();
+ s.read();
+ s.c.stockProducts=s.c.stockProducts.map(p=>p.id==='south'?{...p,description:'Revised bread'}:p);
+ assert.ok(s.read().rows.some(r=>r.text.includes('revised bread')));
+ s.c.eventProducts=[...s.c.eventProducts,{id:'shared',description:'New baguette',distributor:'Not stocked'}];
+ assert.ok(s.ids().includes('shared'));
+ s.visit.productIds=['sysco'];s.visit.newProductIds=['shared'];
+ assert.ok(!s.ids().includes('usf'));assert.ok(!s.ids().includes('shared'));
+ s.c.marketVisits=[{...s.visit,type:'manufacturer',vendor:'Simplot',productIds:[],newProductIds:[]}];
+ assert.deepEqual(s.ids().filter(id=>!['new','shared'].includes(id)),['usf']);
+ s.c.marketVisits=[];assert.deepEqual(s.ids(),[]);
+});
+
+test('duplicate filtering checks code conflicts and preserves a distinct pack size',()=>{
+ const s=visitSearchSetup();
+ s.c.stockProducts.push({...s.c.stockProducts[0],id:'large',packaging:'6/32 oz',apn:'910000'});
+ s.visit.productIds=['usf'];
+ assert.ok(s.ids().includes('large'));assert.ok(!s.ids().includes('sysco'));
+ s.visit.productIds=[];s.visit.newProductIds=['linked'];
+ assert.ok(!s.ids().includes('usf'));assert.ok(s.ids().includes('large'));
+});
+
+test('the visit search and its catalog and styles share the offline cache versions',()=>{
+ const html=fs.readFileSync(path.join(root,'index.html'),'utf8');
+ const worker=fs.readFileSync(path.join(root,'service-worker.js'),'utf8').split('self.addEventListener')[0];
+ const shell=vm.runInNewContext(worker+'\nAPP_SHELL;');
+ for(const name of ['product-catalog.js','market-visit-layout.js','visit-panels.css']){
+  const urls=shell.filter(url=>url.startsWith('./'+name+'?v='));
+  assert.equal(urls.length,1,name);
+  assert.ok(html.includes('"'+urls[0].slice(2)+'"'),name);
+ }
+});

@@ -139,11 +139,11 @@
     return { ...product, ...stock, ...codes, id: product.id || stock.id, notes: product.notes || "", linkedStockId: stock.id, canonicalStockId: stock.id, explicitLinkedStockId, stockLockedAt: product.stockLockedAt || "matched", isNewEventProduct: false, aliasProductIds: aliases, searchAliases: [...new Set([...(product.searchAliases || []), ...(stock.searchAliases || []), primarySearch(product), primarySearch(stock), ...(unambiguousFamily ? related.map(primarySearch) : [])])] };
   }
 
-  function choices(products, stocks = defaults()) {
+  function choices(products, stocks = defaults(), order = compare) {
     const stockIds = new Set(stocks.map(product => product.id));
     const index = stockIndex(stocks);
     const candidates = products.filter(Boolean).map(product => resolve(product, stocks, index));
-    const preference = (a, b) => Number(!stockIds.has(a.id)) - Number(!stockIds.has(b.id)) || Number(Boolean(a.isNewEventProduct)) - Number(Boolean(b.isNewEventProduct)) || compare(a, b);
+    const preference = (a, b) => Number(!stockIds.has(a.id)) - Number(!stockIds.has(b.id)) || Number(Boolean(a.isNewEventProduct)) - Number(Boolean(b.isNewEventProduct)) || order(a, b);
     // More complete records go first, keeping incomplete records from bridging
     // two genuinely different items into one suggestion.
     const completeness = product => ["manufacturerNumber", "apn", "supc", "gtin", "packaging", "storage"].filter(property => product[property]).length;
@@ -169,8 +169,28 @@
     return groups.map(group => {
       const preferred = [...group].sort(preference)[0];
       return { ...preferred, ...complementaryCodes(preferred, group), notes: [...new Set(group.map(product => String(product.notes || "").trim()).filter(Boolean))].join("\n\n"), aliasProductIds: [...new Set(group.flatMap(ids))], searchAliases: [...new Set(group.flatMap(product => [primarySearch(product), ...(product.searchAliases || [])]))] };
-    }).sort(compare);
+    }).sort(order);
   }
 
-  window.foodBrokerProducts = Object.freeze({ same, stockMatch, choices, key, compare, resolve, searchable });
+  function visitChoices(source, library, selected, stocks, isPreferred) {
+    // Validate the stock index once for the whole library, rather than once per item.
+    const index = stockIndex(stocks);
+    const unlocked = library.filter(item => !item.linkedStockId && !item.stockLockedAt && !stockMatch(item, stocks, index));
+    const preferred = new Set(source.filter(isPreferred).map(item => item.id));
+    const rank = item => item.isNewEventProduct ? 2 : preferred.has(item.id) ? 0 : 1;
+    const order = (a, b) => rank(a) - rank(b) || compare(a, b);
+    // Only rows with a shared identifier, code or vendor/pack key can match.
+    // Keep same() as the final authority for conflicting codes and pack sizes.
+    const attached = new Map();
+    for (const item of selected) {
+      for (const token of tokens(item)) {
+        if (!attached.has(token)) attached.set(token, []);
+        attached.get(token).push(item);
+      }
+    }
+    return choices([...source, ...unlocked], stocks, order)
+      .filter(item => !tokens(item).some(token => attached.get(token)?.some(other => same(item, other))));
+  }
+
+  window.foodBrokerProducts = Object.freeze({ same, stockMatch, choices, visitChoices, key, compare, resolve, searchable });
 })();
