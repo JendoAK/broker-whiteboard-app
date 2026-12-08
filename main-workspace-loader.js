@@ -112,6 +112,15 @@
       }
       for (const module of sources) { if(!valid(version,uid)) return; executeSource(module.source,module.name); }
       flushReady();
+      // A token refresh can temporarily clear the verified profile during
+      // the preference read. Recheck the same user without loading modules twice.
+      while (valid(version, uid)) {
+        await window.foodBrokerWorkspace?.prepare?.();
+        if (valid(version, uid)) break;
+        if (generation !== version) return;
+        await new Promise(resolve => originalWindowAdd.call(window, "foodbrokerbase:auth", resolve, { once: true }));
+      }
+      if (!valid(version, uid)) return;
       loadedUser = uid; loadingUser = "";
       document.body.classList.remove("auth-pending"); document.body.classList.add("auth-signed-in");
       if (gate) { gate.hidden = true; const button = gate.querySelector("[data-open-auth-gate]"); if (button) button.hidden = false; }

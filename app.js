@@ -1375,7 +1375,7 @@ function normalizeMarketDistributor(value) {
 function getMarketOperatorDistributor(operator) {
   const stored = normalizeMarketDistributor(operator?.leadDistributor || operator?.distributor);
   if (stored) return stored;
-  return window.foodBrokerWorkspace?.hasPreference?.() ? normalizeMarketDistributor(window.foodBrokerWorkspace.getDefaultDistributor()) : "US Foods";
+  return normalizeMarketDistributor(window.foodBrokerWorkspace?.getDefaultDistributor?.() ?? "US Foods");
 }
 
 function readMarketOperatorDistributor(panel, operatorId, fallback = getMarketOperatorDistributor(null)) {
@@ -9471,7 +9471,7 @@ function rememberLeadDistributor(value) {
   try { localStorage.setItem(leadDistributorPreferenceKey(),value); } catch {}
 }
 function preferredLeadDistributor() {
-  if (window.foodBrokerWorkspace?.hasPreference?.()) return window.foodBrokerWorkspace.getDefaultDistributor();
+  if (window.foodBrokerWorkspace?.getDefaultDistributor) return window.foodBrokerWorkspace.getDefaultDistributor();
   try {
     const value = localStorage.getItem(leadDistributorPreferenceKey());
     if (["US Foods", "Sysco", "Linford", "Quality Sales"].includes(value)) return value;
