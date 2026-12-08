@@ -1,9 +1,19 @@
 /* The overview uses the same teal, warm paper and yellow actions as the boards. */
-.main-nav button.day-open {
+.topbar .utility-actions:has(> .day-open) {
+  flex-wrap: nowrap; align-items: center; max-width: min(420px, 36vw);
+}
+.utility-actions:has(> .day-open) > .login-action {
+  min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.utility-actions > .day-open {
   display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+  flex: none; white-space: nowrap; min-height: 42px;
   color: #173f3d; background: #fff5c8; border: 1px solid #b49a4f;
   box-shadow: 3px 3px 0 #81661e26; font-weight: 800;
 }
+.utility-actions > .day-open:hover {background: #ffedaa;}
+body.auth-pending .utility-actions > .day-open,
+body.auth-required:not(.auth-signed-in) .utility-actions > .day-open {display: none;}
 .day-icon {width: 18px; height: 18px; flex: none;}
 .day-panel, .feedback-dialog {
   --day-ink: #173f3d; --day-teal: #225d58; --day-line: #d7e2dc;
@@ -115,10 +125,35 @@
   .day-when {font-size: 12px;}
   .sample-request, .linked-order-name, .linked-feedback, .feedback-skip {min-height: 40px;}
 }
-@media(max-width: 720px) {
-  .main-nav .nav-quick-actions .nav-button {padding: 8px 3px; font-size: 12px; gap: 4px;}
-  .main-nav .nav-quick-actions {width: 100%; gap: 5px;}
-  .main-nav .nav-quick-actions .day-icon {width: 15px;height: 15px;}
+@media screen and (min-width: 901px) and (max-width: 1250px) {
+  .topbar:has(.day-open) .utility-actions {position: relative; inset: auto;}
+  .topbar:has(.day-open) .logo-crop {max-width: 100%;}
+  .topbar:has(.day-open) .global-timeline-search {grid-template-columns: minmax(0,1fr) auto;}
+  .topbar:has(.day-open) .global-timeline-search :is(label,input) {min-width: 0;}
+}
+@media screen and (max-width: 1100px) {
+  .utility-actions > .day-open {padding: 0 8px; gap: 5px; font-size: 14px;}
+  .utility-actions:has(> .day-open) > .login-action {padding: 0 7px; font-size: 14px;}
+}
+@media screen and (max-width: 980px) {
+  /* Keep the Leads toolbar underneath the active full-screen section. */
+  .app-shell > .topbar .utility-actions:has(> .day-open) {z-index: 50;}
+  .utility-actions > .day-open {min-height: 44px;}
+}
+@media screen and (max-width: 900px) {
+  .topbar .utility-actions:has(> .day-open) {max-width: min(420px, calc(100% - 195px));}
+}
+@media screen and (max-width: 520px) {
+  .topbar:has(.day-open) {display: grid; grid-template-columns: minmax(0,1fr);}
+  .topbar:has(.day-open) > .title-block {display: contents;}
+  .topbar:has(.day-open) .logo-crop {grid-row: 1; margin: 0 auto;}
+  .topbar .utility-actions:has(> .day-open) {
+    grid-row: 2; position: relative; inset: auto; max-width: 100%; justify-content: center;
+  }
+  .utility-actions:has(> .day-open) > .login-action {flex: 1;}
+}
+@media screen and (max-width: 360px) {
+  .utility-actions:has(> .day-open) > :is(.day-open,.login-action) {padding: 0 6px; font-size: 13px;}
 }
 @media print {
   .day-panel, .feedback-dialog, .feedback-notice, .lead-samples, .sample-lead-context, .day-open {display: none !important;}

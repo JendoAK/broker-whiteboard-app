@@ -212,14 +212,14 @@
   }
   dialog.querySelector('.day-close').onclick = () => dialog.close();
   dialog.querySelector('[data-day-calendar]').onclick = () => {dialog.close();openCalendarWindow();};
-  document.querySelectorAll('.main-nav').forEach(nav => {
-    const button = el('button','ghost-action nav-button day-open');
+  document.querySelectorAll('.topbar .utility-actions > .login-action').forEach(profile => {
+    const button = el('button','ghost-action day-open');
     button.type = 'button';
     button.setAttribute('aria-haspopup','dialog');
     button.setAttribute('aria-controls',dialog.id);
     button.append(icon('sun'),el('span','','My Day'));
     button.onclick = open;
-    (nav.querySelector('.nav-quick-actions') || nav).prepend(button);
+    profile.before(button);
   });
   document.addEventListener('close',event => {if (event.target !== dialog && dialog.open) refresh();},true);
   const midnight = () => {if (dialog.open && TaskDates.today() !== shownDay) refresh();};
