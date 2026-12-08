@@ -2457,6 +2457,8 @@ function renderAfterCloudSync() {
   });
   if (!sectionVisible) render();
   if (elements.calendarDialog.open) renderCalendar();
+  window.foodBrokerDay?.refresh();
+  window.leadSampleFlow?.refreshLinks();
   updateTimelineSearchSuggestions();
   restoreAppScroll(appScroll);
 }
@@ -8172,9 +8174,18 @@ function bindSampleTableActions() {
   elements.sampleTable.querySelectorAll(".sample-status-select").forEach((select) => {
     select.addEventListener("change", async () => {
       const sample = getUnifiedSampleOrders().find(item => item.id === select.dataset.id);
-      try { if (sample) await saveUnifiedSampleOrder({ ...sample, status: select.value, archivedAt: ["Delivered", "Delivered / Shown"].includes(select.value) ? new Date().toISOString() : sample.archivedAt, updatedAt: new Date().toISOString() }); }
-      catch (error) { document.getElementById("sampleSaveNotice").textContent = "Status was not saved: " + error.message; }
+      if (!sample) return;
+      const next = { ...sample, status: select.value, archivedAt: ["Delivered", "Delivered / Shown"].includes(select.value) ? new Date().toISOString() : sample.archivedAt, updatedAt: new Date().toISOString() };
+      const userId = getCloudUser()?.id;
+      select.disabled = true;
+      try { await saveUnifiedSampleOrder(next); }
+      catch (error) {
+        document.getElementById("sampleSaveNotice").textContent = "Status was not saved: " + error.message;
+        renderSamples();
+        return;
+      }
       renderSamples();
+      window.leadSampleFlow?.saved(next,sample,{userId});
     });
   });
 }
@@ -8224,7 +8235,7 @@ function setActiveSampleQuickTile() {
   });
 }
 
-function openSampleForm(sample) {
+function openSampleForm(sample, sourceLead) {
   document.getElementById("sampleSaveMessage").textContent = "";
   const existing = sample || null;
   elements.sampleFormTitle.textContent = existing ? "Edit Sample Order" : "Add Sample Order";
@@ -8236,10 +8247,13 @@ function openSampleForm(sample) {
   for (const key of ["isDot", "directFromManufacturer", "addedToPo", "fedex", "usps"]) document.querySelector('#sampleForm [name="'+key+'"]').checked = Boolean(existing?.[key]);
 
   elements.sampleStatus.value = existing?.status || "Requested";
-  elements.sampleNote.value = [existing?.note, existing?.requestedFor && !(existing?.note || "").includes(existing.requestedFor) ? "For: " + existing.requestedFor : ""].filter(Boolean).join("\n");
+  elements.sampleNote.value = existing?.note || "";
+  document.getElementById("sampleRecipient").value = existing?.requestedFor || "";
+  document.getElementById("sampleRecipientRow").hidden = !existing?.requestedFor;
   currentSampleAttachments = existing?.attachments ? existing.attachments.map(normalizeAttachment) : [];
   renderSampleAttachmentList();
   elements.deleteSample.hidden = !existing;
+  window.leadSampleFlow?.prepare(existing,sourceLead);
   elements.sampleFormDialog.showModal();
   elements.sampleProduct.focus();
 }
@@ -8253,7 +8267,9 @@ async function saveSample() {
   const message = document.getElementById("sampleSaveMessage");
   if (button.disabled) return;
   button.disabled = true; button.textContent = "Saving…"; message.textContent = "";
+  let completed;
   try {
+  const request = window.leadSampleFlow?.capture();
   const id = elements.sampleId.value || crypto.randomUUID();
   const existing = getUnifiedSampleOrders().find((sample) => sample.id === id);
   const status = elements.sampleStatus.value;
@@ -8267,22 +8283,24 @@ async function saveSample() {
     orderedBy: elements.sampleOrderedBy.value.trim(),
     expected: elements.sampleExpected.value,
     orderType: existing?.orderType || "Other",
-    requestedFor: "",
+    requestedFor: existing?.requestedFor ? document.getElementById("sampleRecipient").value.trim() : request?.requestedFor || "",
     status,
     note: elements.sampleNote.value.trim(),
     attachments: currentSampleAttachments.map(normalizeAttachment),
     createdAt: existing?.createdAt || new Date().toISOString(),
     updatedAt: new Date().toISOString(),
-    archivedAt: status === "Delivered / Shown" ? existing?.archivedAt || new Date().toISOString() : ""
+    archivedAt: ["Delivered", "Delivered / Shown"].includes(status) ? existing?.archivedAt || new Date().toISOString() : ""
   });
   stampSharedRecord(sample, existing ? "Updated" : "Created");
   const saved = await saveUnifiedSampleOrder({ ...sample, _dotId: existing?._dotId });
+  completed = {sample,existing,request};
   document.getElementById("sampleSaveNotice").textContent = saved === "cloud" ? "Sample saved to the team cloud. This browser’s storage is full." : "Sample saved.";
   closeSampleForm();
   clearSampleFilters();
   } catch (error) {
     message.textContent = "Could not save this order. " + (error.message || "Please try again.") + " Your entries are still here.";
   } finally { button.disabled = false; button.textContent = "Save Sample"; }
+  if (completed) window.leadSampleFlow?.saved(completed.sample,completed.existing,completed.request);
 }
 
 function deleteCurrentSample() {
@@ -9245,6 +9263,7 @@ function openAccountWindow(card, options = {}) {
     : `${matchingCards.length} note${matchingCards.length === 1 ? "" : "s"}`;
 
   elements.accountNotes.innerHTML = matchingCards.map(renderAccountNote).join("");
+  window.leadSampleFlow?.mountDetails();
   elements.accountNotes.querySelectorAll("[data-edit-id]").forEach((button) => {
     button.addEventListener("click", () => {
       const note = cards.find((item) => item.id === button.dataset.editId);
@@ -9427,6 +9446,7 @@ function openForm(card) {
   }
 
   updateProductNumberLabels();
+  window.leadSampleFlow?.mountEditor(card);
   elements.dialog.showModal();
   updateVendorControls();
   setTimeout(() => (card ? elements.dialogTitle : elements.account).focus(), 0);
