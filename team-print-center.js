@@ -44,20 +44,22 @@
   function sortProducts(a,b) {
     return window.foodBrokerProducts?.compare ? window.foodBrokerProducts.compare(a,b) : a.description.localeCompare(b.description) || a.vendor.localeCompare(b.vendor) || productKey(a).localeCompare(productKey(b));
   }
-  function resolveStock(product,stocks,stockById) {
+  function resolveStock(product,stocks,stockById,match) {
     const explicit=product.canonicalStockId || product.linkedStockId;
     if(explicit)return stockById.get(text(explicit)) || null;
     // A bare ID is namespaced by collection. Do not infer a link merely because
     // an unrelated stock and new-product record happen to have the same ID.
-    return window.foodBrokerProducts?.stockMatch?.({...product,id:"",aliasProductIds:[]},stocks) || null;
+    const candidate = {...product,id:"",aliasProductIds:[]};
+    return match ? match(candidate) : window.foodBrokerProducts?.stockMatch?.(candidate,stocks) || null;
   }
   function snapshot() {
     if(!allowed())return;
     const stocks=safeStocks(),newProducts=safeNewProducts(),stockById=new Map(stocks.map(p=>[text(p.id),p]));
+    const match = newProducts.length && window.foodBrokerProducts?.createStockLookup?.(stocks)?.match;
     const stockCache=new Map(stocks.map((p,index)=>{const row=projection(p,"stock",p.id || "stock-row-"+index);return [row.id,row];}));
     const aliases=new Map(),newRows=[];
     newProducts.forEach((product,index)=>{
-      const replacement=resolveStock(product,stocks,stockById);
+      const replacement=resolveStock(product,stocks,stockById,match);
       if(replacement){aliases.set("new:"+text(product.id),"stock:"+text(replacement.id));return;}
       newRows.push(projection(product,"new",product.id || "new-row-"+index));
     });
@@ -77,7 +79,7 @@
         const linked=product.canonicalStockId || product.linkedStockId;
         const sourceStock=linked ? stockById.get(text(linked)) : kind==="stock" ? stockById.get(text(product.id)) : kind==="new" ? null : stocks.includes(product) ? product : !product.isNewEventProduct && stockById.get(text(product.id));
         const sourceNew=newProducts.find(p=>p===product || text(p.id)===text(product.id));
-        const replacement=sourceStock || (sourceNew ? resolveStock(product,stocks,stockById) : null);
+        const replacement=sourceStock || (sourceNew ? resolveStock(product,stocks,stockById,match) : null);
         if(replacement){const cached=stockCache.get(text(replacement.id));return kind==="" ? projection({...replacement,...product},"stock",replacement.id) : cached || projection(product,"stock",replacement.id);}
         if(state.all.has("new:"+text(product.id)))return state.all.get("new:"+text(product.id));
         if(state.all.has("stock:"+text(product.id)))return state.all.get("stock:"+text(product.id));
@@ -90,13 +92,28 @@
     state.visibleLimit=pageSize;renderPicker();
   }
   function vendorName(product) {return text(product.vendor).trim() || "Other / no vendor";}
-  function catalogProducts() {
-    const source=$("tpCollection").value==="new"?state.new:state.stock,words=normal($("tpSearch").value).split(/\s+/).filter(Boolean),distributor=$("tpDistributor").value;
-    return source.filter(product=>(!distributor || family(product)===distributor) && words.every(word=>normal([product.description,product.vendor,product.brandName,product.distributor,codes(product),product.packaging,product.storage].join(" ")).includes(word)));
+  let catalogCache, vendorCache;
+  function catalogIndex() {
+    const source = $("tpCollection").value === "new" ? state.new : state.stock;
+    const workspace = window.foodBrokerWorkspace, mode = workspace?.getMode?.();
+    if (catalogCache?.source === source && catalogCache.mode === mode) return catalogCache;
+    const collate = new Intl.Collator(undefined, {sensitivity:"base",numeric:true}).compare;
+    const rows = source.map(product => ({
+      product, vendor:normal(vendorName(product)), distributor:family(product),
+      other:Boolean(workspace?.isPreferredStock && !workspace.isPreferredStock(product, mode)),
+      text:normal([product.description, product.vendor, product.brandName, product.distributor, codes(product),
+        product.packaging, product.storage, product.gtin].join(" "))
+    }));
+    // The snapshot is already ordered by product. Keep that order within each vendor.
+    rows.sort((a,b) => a.other - b.other || collate(a.vendor, b.vendor));
+    return catalogCache = {source, mode, rows};
   }
   function shownProducts() {
-    const vendor=$("tpVendor").value;
-    return catalogProducts().filter(product=>(!vendor || normal(vendorName(product))===vendor) && (!state.selectedOnly || state.selected.has(productKey(product)))).sort((a,b)=>vendorName(a).localeCompare(vendorName(b),undefined,{sensitivity:"base",numeric:true}) || sortProducts(a,b));
+    const words = normal($("tpSearch").value).split(/\s+/).filter(Boolean);
+    const vendor = $("tpVendor").value, distributor = $("tpDistributor").value;
+    return catalogIndex().rows.filter(row => (!vendor || row.vendor === vendor) &&
+      (!distributor || row.distributor === distributor) && (!state.selectedOnly || state.selected.has(productKey(row.product))) &&
+      words.every(word => row.text.includes(word))).map(row => row.product);
   }
   function renderMode() {
     state.mode=$("psPrintSource").value.startsWith("event:")?"event":"products";
@@ -136,12 +153,19 @@
     $("psPreparePrint").disabled=!count;renderMode();
   }
   function renderVendors() {
-    const products=$("tpCollection").value==="new"?state.new:state.stock,distributor=$("tpDistributor").value,groups=new Map();
-    products.filter(product=>!distributor || family(product)===distributor).forEach(product=>{const name=vendorName(product),key=normal(name);if(!groups.has(key))groups.set(key,{key,name,count:0});groups.get(key).count++;});
+    const index = catalogIndex(), distributor = $("tpDistributor").value, groups = new Map();
+    if (vendorCache?.index === index && vendorCache.distributor === distributor && vendorCache.active === $("tpVendor").value) return;
+    for (const row of index.rows) {
+      if (distributor && row.distributor !== distributor) continue;
+      const key = row.vendor;
+      if (!groups.has(key)) groups.set(key, {key, name:vendorName(row.product), count:0});
+      groups.get(key).count++;
+    }
     const vendor=$("tpVendor").value,entries=[...groups.values()].sort((a,b)=>a.name.localeCompare(b.name,undefined,{sensitivity:"base",numeric:true}));
     $("tpVendor").innerHTML='<option value="">All vendors</option>'+entries.map(group=>'<option value="'+esc(group.key)+'">'+esc(group.name)+' ('+group.count+')</option>').join("");
     $("tpVendor").value=groups.has(vendor)?vendor:"";
     const active=$("tpVendor").value,total=entries.reduce((sum,group)=>sum+group.count,0);
+    vendorCache = {index, distributor, active};
     $("tpVendorButtons").innerHTML=[{key:"",name:"All vendors",count:total},...entries].map(group=>'<button type="button" class="pc-vendor-button" data-tp-vendor="'+esc(group.key)+'" aria-pressed="'+(active===group.key)+'"><span>'+esc(group.name)+'</span><small>'+group.count+'</small></button>').join("");
   }
   function renderPicker() {
@@ -170,6 +194,7 @@
   }
   function cleanupFrames() {state.frames.forEach(frame=>frame.remove());state.frames.clear();}
   function clear() {
+    catalogCache = vendorCache = null;
     state.generation++;state.uid="";state.role="";
     labels?.clear();cleanupFrames();state.stock=[];state.new=[];state.all.clear();state.events=[];state.eventProducts.clear();state.selected.clear();state.mode="products";state.eventChoice="";state.selectedOnly=false;state.visibleLimit=pageSize;
     $("tpSearch").value="";$("tpCollection").value="stock";$("tpDistributor").value="";$("tpVendor").innerHTML='<option value="">All vendors</option>';$("tpVendorButtons").replaceChildren();$("tpSelectedOnly").setAttribute("aria-pressed","false");$("tpSelectedOnly").textContent="Selected only (0)";

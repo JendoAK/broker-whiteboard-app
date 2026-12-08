@@ -82,12 +82,19 @@
       if (!exclusions.has(source)) exclusions.set(source,new Set());
       return exclusions.get(source);
     };
+    const eventPageSize = 60, eventSearchText = new WeakMap();
+    let eventLimit = eventPageSize;
     function shownEventProducts() {
       const normalize = value => value.normalize("NFKD").replace(/[\u0300-\u036f]/g,"").toLowerCase();
       const words = normalize($("psPrintProductSearch").value).trim().split(/\s+/).filter(Boolean);
+      if (!words.length) return available;
       return available.filter(product => {
-        const text = normalize([product.description, product.vendor, product.brandName, product.distributor,
-          product.packaging, product.manufacturerNumber, product.apn, product.supc, product.gtin, host.itemNumber(product)].join(" "));
+        let text = eventSearchText.get(product);
+        if (text === undefined) {
+          text = normalize([product.description, product.vendor, product.brandName, product.distributor,
+            product.packaging, product.manufacturerNumber, product.apn, product.supc, product.gtin, host.itemNumber(product)].join(" "));
+          eventSearchText.set(product, text);
+        }
         return words.every(word => text.includes(word));
       });
     }
@@ -96,7 +103,8 @@
       if (!source.startsWith("event:")) return;
       const rows = shownEventProducts(), omitted = excluded(), list = $("psPrintProductList");
       const focusedKey = document.activeElement?.dataset.printProduct;
-      list.innerHTML = rows.map(product => {
+      const visible = rows.slice(0, eventLimit);
+      list.innerHTML = visible.map(product => {
         const key = productKey(product);
         const details = [...new Set([product.vendor, product.brandName, product.distributor, product.packaging].filter(Boolean))].join(" · ");
         const numbers = [["MF#",product.manufacturerNumber], ["APN",product.apn], ["SUPC",product.supc], ["Item#",host.itemNumber(product)]]
@@ -105,12 +113,25 @@
           +'<span class="pc-product-info"><strong>'+esc(product.description || "Untitled product")+'</strong>'
           +(details?'<small>'+esc(details)+'</small>':'')+(numbers?'<small class="pc-product-codes">'+esc(numbers)+'</small>':'')+'</span></label>';
       }).join("") || '<p class="ps-empty">'+(available.length?'No event products match your search.':'This event has no products to print.')+'</p>';
+      if (visible.length < rows.length) {
+        const more = document.createElement("button");
+        more.type = "button";
+        more.textContent = "Show more products (" + visible.length + " of " + rows.length + ")";
+        more.onclick = () => {
+          if (!host.allowed()) return;
+          eventLimit += eventPageSize;
+          renderSelection();
+          list.querySelectorAll("[data-print-product]")[visible.length]?.focus();
+        };
+        list.append(more);
+      }
       if (focusedKey) list.querySelector('[data-print-product="'+CSS.escape(focusedKey)+'"]')?.focus({preventScroll:true});
       const filtered = rows.length < available.length;
       $("psPrintProductSearch").closest(".ps-print-product-toolbar").hidden = !available.length;
-      $("psPrintProductCount").textContent = products.length+" of "+available.length+" selected"+(filtered?" · "+rows.length+" shown":"");
-      $("psPrintSelectAll").textContent = filtered ? "Select "+rows.length+" shown" : "Select all "+rows.length;
-      $("psPrintSelectNone").textContent = filtered ? "Clear shown" : "Clear all";
+      const scope = visible.length < rows.length ? " matches" : " shown";
+      $("psPrintProductCount").textContent = products.length+" of "+available.length+" selected"+(filtered?" · "+rows.length+scope:"");
+      $("psPrintSelectAll").textContent = filtered ? "Select "+rows.length+scope : "Select all "+rows.length;
+      $("psPrintSelectNone").textContent = filtered ? "Clear"+scope : "Clear all";
       $("psPrintSelectAll").disabled = !rows.some(p => omitted.has(productKey(p)));
       $("psPrintSelectNone").disabled = !rows.some(p => !omitted.has(productKey(p)));
     }
@@ -238,7 +259,7 @@
       if (!host.allowed()) return;
       host.beforeSync?.();
       const next = host.getProducts();
-      if (source !== $("psPrintSource").value) {source = $("psPrintSource").value;$("psPrintProductSearch").value = "";}
+      if (source !== $("psPrintSource").value) {source = $("psPrintSource").value;$("psPrintProductSearch").value = "";eventLimit = eventPageSize;}
       const nextSignature = JSON.stringify([$("psPrintSource").value,$("psPrintFormat").value,next.map(p=>[productKey(p),p.updatedAt,p.description,p.vendor,p.brandName,p.brandType,p.distributor,p.packaging,p.storage,p.manufacturerNumber,p.apn,p.supc,host.itemNumber(p)])]);
       const changed = signature !== nextSignature;
       signature = nextSignature;
@@ -513,7 +534,12 @@
       if (input.checked) excluded().delete(input.dataset.printProduct); else excluded().add(input.dataset.printProduct);
       chooseProducts(); requestPreview();
     });
-    $("psPrintProductSearch").addEventListener("input",()=>{if(host.allowed())renderSelection();});
+    $("psPrintProductSearch").addEventListener("input",()=>{
+      if (!host.allowed()) return;
+      eventLimit = eventPageSize;
+      $("psPrintProductList").scrollTop = 0;
+      renderSelection();
+    });
     function selectShownProducts(checked) {
       if (!host.allowed() || !source.startsWith("event:")) return;
       const omitted = excluded();

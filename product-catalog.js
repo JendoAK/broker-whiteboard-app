@@ -133,21 +133,27 @@
     const explicitLinkedStockId = product.explicitLinkedStockId || (!product.canonicalStockId && product.linkedStockId) || "";
     if (!stock) return { ...product, explicitLinkedStockId, aliasProductIds: ids(product), isNewEventProduct: locked ? false : product.isNewEventProduct !== false, stockLockedAt: product.stockLockedAt || (locked ? "linked" : "") };
     const aliases = [...new Set([...ids(product), ...ids(stock)])];
-    const related = [...new Set(tokens(stock).flatMap(token => [...(index.byToken.get(token) || [])]))].filter(member => same(stock, member) && compatible(stock, member));
+    // Most rows only match themselves. Check each other candidate once,
+    // even when the same pair shares a manufacturer number, APN and GTIN.
+    const others = new Set();
+    for (const token of tokens(stock)) {
+      for (const member of index.byToken.get(token) || []) if (member !== stock) others.add(member);
+    }
+    const related = [...others].filter(member => same(stock, member) && compatible(stock, member));
     const unambiguousFamily = related.every((a, position) => related.slice(position + 1).every(b => compatible(a, b)));
-    const codes = complementaryCodes(stock, [product, ...(unambiguousFamily ? related : [])]);
+    const codes = stock === product && !related.length ? {} : complementaryCodes(stock, [product, ...(unambiguousFamily ? related : [])]);
     return { ...product, ...stock, ...codes, id: product.id || stock.id, notes: product.notes || "", linkedStockId: stock.id, canonicalStockId: stock.id, explicitLinkedStockId, stockLockedAt: product.stockLockedAt || "matched", isNewEventProduct: false, aliasProductIds: aliases, searchAliases: [...new Set([...(product.searchAliases || []), ...(stock.searchAliases || []), primarySearch(product), primarySearch(stock), ...(unambiguousFamily ? related.map(primarySearch) : [])])] };
   }
 
-  function choices(products, stocks = defaults(), order = compare) {
-    const stockIds = new Set(stocks.map(product => product.id));
-    const index = stockIndex(stocks);
+  function choices(products, stocks = defaults(), order = compare, index = stockIndex(stocks)) {
+    const stockIds = index.byId;
     const candidates = products.filter(Boolean).map(product => resolve(product, stocks, index));
     const preference = (a, b) => Number(!stockIds.has(a.id)) - Number(!stockIds.has(b.id)) || Number(Boolean(a.isNewEventProduct)) - Number(Boolean(b.isNewEventProduct)) || order(a, b);
     // More complete records go first, keeping incomplete records from bridging
     // two genuinely different items into one suggestion.
     const completeness = product => ["manufacturerNumber", "apn", "supc", "gtin", "packaging", "storage"].filter(property => product[property]).length;
-    candidates.sort((a, b) => completeness(b) - completeness(a) || preference(a, b));
+    const scores = new Map(candidates.map(product => [product, completeness(product)]));
+    candidates.sort((a, b) => scores.get(b) - scores.get(a) || preference(a, b));
     const groups = [], groupsByToken = new Map(), canonicalIdByGroup = new Map();
     for (const product of candidates) {
       const productTokens = tokens(product);
@@ -167,6 +173,11 @@
       }
     }
     return groups.map(group => {
+      if (group.length === 1) {
+        const product = group[0];
+        return { ...product, notes: String(product.notes || "").trim(), aliasProductIds: ids(product),
+          searchAliases: [...new Set([primarySearch(product), ...(product.searchAliases || [])])] };
+      }
       const preferred = [...group].sort(preference)[0];
       return { ...preferred, ...complementaryCodes(preferred, group), notes: [...new Set(group.map(product => String(product.notes || "").trim()).filter(Boolean))].join("\n\n"), aliasProductIds: [...new Set(group.flatMap(ids))], searchAliases: [...new Set(group.flatMap(product => [primarySearch(product), ...(product.searchAliases || [])]))] };
     }).sort(order);
@@ -188,9 +199,18 @@
         attached.get(token).push(item);
       }
     }
-    return choices([...source, ...unlocked], stocks, order)
+    return choices([...source, ...unlocked], stocks, order, index)
       .filter(item => !tokens(item).some(token => attached.get(token)?.some(other => same(item, other))));
   }
 
-  window.foodBrokerProducts = Object.freeze({ same, stockMatch, choices, visitChoices, key, compare, resolve, searchable });
+  // Reuse the validated index for one catalog snapshot. Refresh it when the
+  // underlying stock list is replaced by an edit, import or sync.
+  function createStockLookup(stocks = defaults()) {
+    const index = stockIndex(stocks);
+    return {
+      match: product => stockMatch(product, stocks, index),
+      choices: rows => choices(rows, stocks, compare, index)
+    };
+  }
+  window.foodBrokerProducts = Object.freeze({ same, stockMatch, createStockLookup, choices, visitChoices, key, compare, resolve, searchable });
 })();

@@ -71,21 +71,30 @@
   function getStockList() { return ({ usFoods: "usFoods", sysco: "sysco", qualitySales: "qualitySales", mixed: "all" })[getMode()]; }
   function getNumberMode() { return ({ usFoods: "apn", sysco: "supc", qualitySales: "item", mixed: "both" })[getMode()]; }
 
+  function isPreferredStock(product, mode = getMode()) {
+    if (!product || product.isNewEventProduct || product.kind === "new") return false;
+    const distributor = String(product.distributor || "").trim();
+    if (mode === "mixed") return !/^not stocked$/i.test(distributor);
+    if (mode === "qualitySales") return product.k12QualitySales || /^quality\s*sales$/i.test(distributor);
+    if (mode === "sysco") return product.k12Sysco || /^sysco$/i.test(distributor);
+    return product.k12Usf || /^us\s*foods\b/i.test(distributor);
+  }
+
   function rankProduct(product) {
     const mode = getMode();
     const distributor = String(product?.distributor || "");
-    const stocked = product?.isNewEventProduct !== true && distributor !== "Not stocked" && Boolean(product?.canonicalStockId || product?.linkedStockId || distributor);
+    const stocked = product?.isNewEventProduct !== true && product?.kind !== "new" && distributor !== "Not stocked" && Boolean(product?.canonicalStockId || product?.linkedStockId || distributor);
     if (mode === "mixed") return stocked ? 0 : 1;
     if (mode === "qualitySales") {
-      const isPreferred = /^quality\s*sales$/i.test(distributor.trim());
+      const isPreferred = isPreferredStock(product, mode);
       const itemNumber = String(product?.distributorNumber || "").trim();
       const hasItemNumber = itemNumber && !/^(n\/?a|none|unknown|optional|tbd)$/i.test(itemNumber);
       return isPreferred && stocked ? (hasItemNumber ? 0 : 1) : stocked ? 2 : 3;
     }
-    const isPreferred = mode === "sysco" ? /^sysco$/i.test(distributor) : /^us\s*foods\b/i.test(distributor);
+    const isPreferred = isPreferredStock(product, mode);
     const value = String(product?.[mode === "sysco" ? "supc" : "apn"] || "").trim();
     const hasCode = value && !/^(n\/?a|none|unknown|optional|tbd)$/i.test(value);
-    return hasCode ? (isPreferred ? 0 : 1) : isPreferred && stocked ? 2 : stocked ? 3 : 4;
+    return isPreferred && stocked ? (hasCode ? 0 : 1) : stocked ? (hasCode ? 2 : 3) : 4;
   }
 
   async function refresh() {
@@ -194,7 +203,7 @@
     return dialog;
   }
 
-  window.foodBrokerWorkspace = Object.freeze({ getMode, hasPreference, getDefaultDistributor, getStockList, getNumberMode, rankProduct, refresh, setMode, openDialog });
+  window.foodBrokerWorkspace = Object.freeze({ getMode, hasPreference, getDefaultDistributor, getStockList, getNumberMode, isPreferredStock, rankProduct, refresh, setMode, openDialog });
   const initialize = () => { mountSettingsButton(); refresh(); };
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", initialize, { once: true });
   else initialize();

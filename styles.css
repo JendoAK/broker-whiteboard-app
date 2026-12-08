@@ -2217,6 +2217,17 @@ body.auth-required:not(.auth-signed-in) .settings-menu {
   background: rgba(255, 253, 248, 0.35);
 }
 
+.product-search-more {
+  display: block;
+  margin: 12px auto;
+}
+
+.stock-search-tier {
+  margin: 16px 0 6px;
+  color: var(--teal, #205f5b);
+  font-size: 1rem;
+}
+
 .stock-vendor-group {
   margin-bottom: 18px;
   overflow: hidden;

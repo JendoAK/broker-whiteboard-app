@@ -253,6 +253,103 @@ test('duplicate filtering checks code conflicts and preserves a distinct pack si
  assert.ok(!s.ids().includes('usf'));assert.ok(s.ids().includes('large'));
 });
 
+function workspaceSearchSetup(mode='usFoods'){
+ const s=setup(),{c}=s;
+ c.document.readyState='loading';c.document.querySelector=()=>null;
+ c.window.addEventListener=()=>{};
+ c.window.foodBrokerBaseAuth={getCurrentUser:()=>({id:mode})};
+ c.localStorage={getItem:()=>JSON.stringify({mode})};
+ c.setTimeout=()=>0;c.clearTimeout=()=>{};
+ vm.runInContext(fs.readFileSync(path.join(root,'workspace-preferences.js'),'utf8'),c);
+ s.switchWorkspace=value=>{mode=value;};
+ const school=fs.readFileSync(path.join(root,'k12-stock.js'),'utf8');
+ vm.runInContext(part(school,'k12PickerIndex'),c);
+ return s;
+}
+
+test('workspace stock beats an APN on another list, missing numbers and new products stay searchable',()=>{
+ const {c,switchWorkspace}=workspaceSearchSetup();
+ const {compare}=c.window.foodBrokerProducts, workspace=c.window.foodBrokerWorkspace;
+ const us={distributor:'US Foods Southeast',description:'Ziti'};
+ const other={distributor:'Sysco',description:'Apple',apn:'shared',supc:'99'};
+ const upcoming={distributor:'US Foods',description:'Artichoke',kind:'new',apn:'01'};
+ assert.deepEqual([other,upcoming,us].sort(compare),[us,other,upcoming]);
+ assert.equal(workspace.isPreferredStock({...us,distributor:'US Foods Anchorage'}),true);
+ assert.equal(workspace.isPreferredStock({...other,k12Usf:true}),true);
+ switchWorkspace('sysco');assert.deepEqual([us,other].sort(compare),[other,us]);
+ switchWorkspace('qualitySales');assert.equal(workspace.isPreferredStock(c.stockProducts[3]),true);
+ switchWorkspace('mixed');assert.deepEqual([us,other].sort(compare),[other,us]);
+});
+
+test('stock search orders the full results before paging and refreshes for filters, sync and workspace changes',()=>{
+ const {c,switchWorkspace}=workspaceSearchSetup();
+ c.activeStockList='all';c.stockListGroups={all:{}};
+ for(const name of ['getActiveStockGroup','stockProductMatchesGroup','stockSearchIndex','getVisibleStockProducts','isSpecialOrderOnly'])vm.runInContext(part(app,name),c);
+ for(const id of ['stockSearch','stockVendorFilter','stockCategoryFilter','stockDistributorFilter','stockStorageFilter','stockBrandTypeFilter'])c.elements[id]={value:''};
+ c.elements.stockHideSpecialOrder={checked:false};
+ c.stockProducts=[{...c.stockProducts[1],vendor:'AAA other'},...c.stockProducts.slice(2),{...c.stockProducts[0],vendor:'ZZZ preferred'}];
+ const results=()=>Array.from(c.getVisibleStockProducts(),p=>p.id);
+ assert.equal(results()[0],'usf');assert.equal(results().length,4);
+ const index=c.stockSearchIndex();
+ c.elements.stockSearch.value='770001';assert.deepEqual(results(),['sysco']);assert.equal(c.stockSearchIndex(),index);
+ c.elements.stockSearch.value='';c.elements.stockDistributorFilter.value='Quality Sales';assert.deepEqual(results(),['quality']);
+ c.elements.stockDistributorFilter.value='';switchWorkspace('sysco');assert.equal(results()[0],'sysco');
+ c.stockProducts=c.stockProducts.filter(p=>p.id!=='sysco');assert.ok(!results().includes('sysco'));
+});
+
+test('the K-12 picker chooses the workspace record even with another list first, and matches either item number',()=>{
+ const {c}=workspaceSearchSetup();
+ const [us,sysco,linford]=c.stockProducts;
+ c.stockProducts=[sysco,linford,{...us,k12:false}];
+ const picker=c.k12PickerIndex('usFoods');
+ assert.equal(picker.rows.length,2);assert.equal(picker.rows[0].product.id,'usf');
+ assert.match(picker.rows[0].text,/770001/);assert.match(picker.rows[0].text,/110001/);
+ c.stockProducts=[{...sysco,k12:true},linford,{...us,k12:false}];
+ assert.deepEqual(Array.from(c.k12PickerIndex('usFoods').rows,row=>row.product.id),['linford']);
+});
+
+test('timeline and lead menus refresh workspace order without building a native datalist',()=>{
+ const {c,values,input,lists,switchWorkspace}=workspaceSearchSetup();
+ const timeline=input('timelineSearchSuggestions'), lead=input('productSearchSuggestions');
+ c.elements.timelineSearches=[timeline];c.elements.productSearch=lead;
+ c.stockProducts=[{...c.stockProducts[1],description:'AAA other'}, {...c.stockProducts[0],description:'ZZZ preferred'}];
+ assert.equal(values(timeline)[0],'ZZZ preferred');assert.equal(lists.get('timelineSearchSuggestions').options.length,0);
+ assert.match(values(lead)[0],/110001/);assert.equal(lists.get('productSearchSuggestions').options.length,0);
+ switchWorkspace('sysco');assert.equal(values(timeline)[0],'AAA other');
+ assert.match(values(lead)[0],/110001/);
+ c.elements.leadDistributor.value='Sysco';assert.match(values(lead)[0],/770001/);
+});
+
+test('event product searches reuse a lineup until its IDs, stock, new products or workspace change',()=>{
+ const {c,switchWorkspace}=workspaceSearchSetup();
+ const visit={productIds:['usf'],newProductIds:['linked']};
+ c.eventProducts=[{id:'linked',linkedStockId:'usf',notes:'Keep this note'}];
+ const rows=()=>c.getMarketVisitProducts(visit), first=rows();
+ assert.equal(rows(),first);assert.equal(first.length,1);assert.equal(first[0].id,'usf');
+ assert.equal(first[0].notes,'Keep this note');
+ visit.productIds.push('linford');assert.equal(rows().length,2);
+ c.stockProducts=c.stockProducts.map(p=>p.id==='linford'?{...p,description:'New description'}:p);
+ assert.ok(rows().some(p=>p.description==='New description'));
+ c.eventProducts=[{...c.eventProducts[0],notes:'Updated'}];assert.ok(rows().some(p=>p.notes==='Updated'));
+ const prior=rows();switchWorkspace('sysco');assert.notEqual(rows(),prior);
+});
+
+test('the app and support workspace use the same offline versions as their product search screens',()=>{
+ const worker=fs.readFileSync(path.join(root,'service-worker.js'),'utf8').split('self.addEventListener')[0];
+ const shell=vm.runInNewContext(worker+'\nAPP_SHELL;');
+ const files={
+  'index.html':['app.js','product-catalog.js','workspace-preferences.js','team-print-center.js','product-support-labels.js','k12-stock.js','styles.css'],
+  'product-support.html':['product-support.js','product-support-labels.js']
+ };
+ for(const [page,names] of Object.entries(files)){
+  const html=fs.readFileSync(path.join(root,page),'utf8');
+  for(const name of names){
+   const urls=shell.filter(url=>url.startsWith('./'+name+'?v='));
+   assert.equal(urls.length,1,name);assert.ok(html.includes(urls[0].slice(2)),page+' '+name);
+  }
+ }
+});
+
 test('the visit search and its catalog and styles share the offline cache versions',()=>{
  const html=fs.readFileSync(path.join(root,'index.html'),'utf8');
  const worker=fs.readFileSync(path.join(root,'service-worker.js'),'utf8').split('self.addEventListener')[0];

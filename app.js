@@ -1113,6 +1113,12 @@ elements.stockForm.addEventListener("submit", (event) => {
   control.addEventListener("change", renderStockLists);
 });
 document.querySelector("#clearStockFilters").addEventListener("click", clearStockFilters);
+elements.stockTable.addEventListener("click", event => {
+  const button = event.target.closest("[data-stock-edit]");
+  if (!button) return;
+  const product = stockProducts.find(item => item.id === button.dataset.stockEdit);
+  if (product) openStockForm(product);
+});
 elements.addSubtask.addEventListener("click", () => addSubtaskRow(undefined, { focus: true }));
 elements.deleteTodo.addEventListener("click", deleteCurrentTodo);
 elements.convertTodoToLead.addEventListener("click", convertCurrentTodoToLead);
@@ -4117,6 +4123,7 @@ function setupSuggestionMenus() {
     if (!list) return [];
     const version = list === elements.timelineSearchSuggestions ? rebuildTimelineSearchSuggestions.version
       : [elements.apnSuggestions, elements.productSearchSuggestions].includes(list) ? rebuildLeadProductSuggestions.sources : null;
+    if (version?.menus?.has(list)) return version.menus.get(list);
     const previous = version && getValues.cache?.get(list);
     if (previous && previous.version === version) return previous.values;
     const seen = new Set();
@@ -4201,10 +4208,11 @@ function setupSuggestionMenus() {
       .toLocaleLowerCase()
       .split(/\s+/)
       .filter(Boolean);
-    visibleValues = allValues
-      .filter(({search}) => terms.every((term) => search.includes(term)))
-      .slice(0, 12)
-      .map(({value}) => value);
+    visibleValues = [];
+    for (const {value, search} of allValues) {
+      if (terms.every(term => search.includes(term))) visibleValues.push(value);
+      if (visibleValues.length === 12) break;
+    }
 
     if (!visibleValues.length) {
       hideMenu();
@@ -4468,7 +4476,6 @@ function openStockListsWindow() {
   elements.sampleTrackerDialog.hidden = true;
   elements.marketVisitsDialog.hidden = true;
   document.body.classList.remove("todo-mode");
-  updateStockCategorySuggestions();
   renderStockLists();
   elements.stockListsDialog.hidden = false;
   elements.stockListsDialog.scrollTop = 0;
@@ -5364,92 +5371,173 @@ function setActiveStockListControls() {
   });
 }
 
+// Stock search and the school picker share the same incremental display.
+// Filtering, selection, exporting and printing always use the complete result set.
+function showProductPages(container, rows, appendPage) {
+  container.productObserver?.disconnect();
+  container.replaceChildren();
+  container.scrollTop = 0;
+  if (!rows.length) return;
+  const more = document.createElement("button");
+  more.type = "button";
+  more.className = "ghost-action product-search-more";
+  container.append(more);
+  let shown = 0;
+  const append = () => {
+    if (!more.isConnected || shown >= rows.length) return;
+    const end = Math.min(rows.length, shown + 48);
+    const next = rows.slice(shown, end);
+    shown = end;
+    appendPage(next, more);
+    if (shown === rows.length) {
+      container.productObserver?.disconnect();
+      more.remove();
+    } else more.textContent = "Show more products (" + shown + " of " + rows.length + ")";
+  };
+  append();
+  if (!more.isConnected) return;
+  more.onclick = () => {
+    const offset = container.querySelectorAll(".stock-product-link, input[type=checkbox]").length;
+    append();
+    container.querySelectorAll(".stock-product-link, input[type=checkbox]")[offset]?.focus();
+  };
+  if (typeof IntersectionObserver === "function") {
+    container.productObserver = new IntersectionObserver(entries => {
+      if (entries.some(entry => entry.isIntersecting) && document.activeElement !== more) append();
+    }, {rootMargin: "160px"});
+    container.productObserver.observe(more);
+  }
+}
+
+function stockSearchIndex() {
+  const mode = window.foodBrokerWorkspace?.getMode?.();
+  const cache = stockSearchIndex.cache;
+  if (cache?.source === stockProducts && cache.group === activeStockList && cache.mode === mode) return cache;
+  const group = getActiveStockGroup();
+  const products = activeStockList === "k12" ? getK12Products() : stockProducts.filter(product => stockProductMatchesGroup(product, group));
+  const collate = new Intl.Collator(undefined, {sensitivity:"base", numeric:true}).compare;
+  const split = (activeStockList === "all" || activeStockList === "k12") && mode && mode !== "mixed" && Boolean(window.foodBrokerWorkspace?.isPreferredStock);
+  const rows = products.map(product => ({
+    product, text: getStockSearchText(product), vendor: normalizeVendorName(product.vendor) || "No vendor",
+    other: Boolean(split && !window.foodBrokerWorkspace.isPreferredStock(product, mode))
+  }));
+  rows.sort((a,b) => a.other - b.other || collate(a.vendor, b.vendor) || window.foodBrokerProducts.compare(a.product,b.product));
+  return stockSearchIndex.cache = {source: stockProducts, group: activeStockList, mode, split, rows, products,
+    cross: getCrossStockIndex(), byId: new Map(rows.map(row => [row.product.id, row]))};
+}
+
 function renderStockLists() {
-  if (!elements.stockTable) return;
-  updateStockCategorySuggestions();
-  updateStockFilterOptions();
-  setActiveStockListControls();
+  const table = elements.stockTable;
+  if (!table) return;
+  const index = stockSearchIndex();
+  if (renderStockLists.index !== index) {
+    updateStockCategorySuggestions();
+    updateStockFilterOptions(index.products);
+    setActiveStockListControls();
+    renderStockLists.index = index;
+    renderStockLists.previous = null;
+  }
   if (!getActiveStockGroup()) {
+    table.productObserver?.disconnect();
     elements.stockCount.textContent = "0";
-    elements.stockTable.innerHTML = `<div class="empty-state stock-choice-empty">Choose US Foods, Sysco, Linford, Quality Sales, or K-12 to view that stock list.</div>`;
+    table.innerHTML = '<div class="empty-state stock-choice-empty">Choose US Foods, Sysco, Linford, Quality Sales, or K-12 to view that stock list.</div>';
     return;
   }
   const products = getVisibleStockProducts();
+  const previous = renderStockLists.previous;
+  if (previous && previous.length === products.length && previous.every((p,i) => p === products[i])) return;
+  renderStockLists.previous = products;
   elements.stockCount.textContent = products.length;
-  if (!products.length) {
-    elements.stockTable.innerHTML = `<div class="empty-state">No stock products found</div>`;
-    return;
+  const counts = new Map();
+  for (const product of products) {
+    const row = index.byId.get(product.id);
+    const key = Number(row.other) + row.vendor;
+    counts.set(key, (counts.get(key) || 0) + 1);
   }
-  elements.stockTable.innerHTML = renderStockVendorGroups(products);
-  bindStockActions();
+  let lastKey, lastTier;
+  showProductPages(table, products, (page, more) => {
+    let start = 0;
+    while (start < page.length) {
+      const {vendor, other} = index.byId.get(page[start].id);
+      const key = Number(other) + vendor;
+      let end = start + 1;
+      while (end < page.length) {
+        const next = index.byId.get(page[end].id);
+        if (next.vendor !== vendor || next.other !== other) break;
+        end++;
+      }
+      const part = page.slice(start, end);
+      if (lastKey === key) {
+        more.previousElementSibling.querySelector("tbody").insertAdjacentHTML("beforeend", part.map(p => renderStockRow(p, index.cross)).join(""));
+      } else {
+        if (lastTier !== other && index.split) {
+          const heading = other ? "Other stock lists" : window.foodBrokerWorkspace.getDefaultDistributor() + " stock list";
+          more.insertAdjacentHTML("beforebegin", '<h3 class="stock-search-tier">' + escapeHtml(heading) + '</h3>');
+        }
+        more.insertAdjacentHTML("beforebegin", renderStockVendorGroup(vendor, part, counts.get(key), index.cross));
+      }
+      lastKey = key;
+      lastTier = other;
+      start = end;
+    }
+  });
+  if (!products.length) table.innerHTML = '<div class="empty-state">No stock products found</div>';
 }
 
-function renderStockVendorGroups(products) {
-  const crossStockIndex = getCrossStockIndex();
-  const groups = new Map();
-  products.forEach((product) => {
-    const vendor = normalizeVendorName(product.vendor) || "No vendor";
-    if (!groups.has(vendor)) groups.set(vendor, []);
-    groups.get(vendor).push(product);
-  });
-  return [...groups.entries()]
-    .sort(([a], [b]) => a.localeCompare(b, undefined, { sensitivity: "base", numeric: true }))
-    .map(([vendor, vendorProducts]) => {
-      const logo = getVendorLogo(vendor);
-      return `
-      <section class="stock-vendor-group${window.foodBrokerVendors.logo(vendor) ? " stock-vendor-combined" : ""}">
-        <div class="stock-vendor-header">
-          <div class="stock-vendor-title">
-            ${logo ? `<img class="vendor-logo" src="${escapeAttribute(logo.src)}" alt="${escapeAttribute(logo.alt)}" />` : ""}
-            <div>
-            <p class="eyebrow">Vendor</p>
-            <h3>${escapeHtml(vendor)}</h3>
-            </div>
-          </div>
-          <span class="count-pill">${vendorProducts.length} item${vendorProducts.length === 1 ? "" : "s"}</span>
+function renderStockVendorGroup(vendor, vendorProducts, total, crossStockIndex) {
+  const logo = getVendorLogo(vendor);
+  return `
+  <section class="stock-vendor-group${window.foodBrokerVendors.logo(vendor) ? " stock-vendor-combined" : ""}">
+    <div class="stock-vendor-header">
+      <div class="stock-vendor-title">
+        ${logo ? `<img class="vendor-logo" src="${escapeAttribute(logo.src)}" alt="${escapeAttribute(logo.alt)}" />` : ""}
+        <div>
+        <p class="eyebrow">Vendor</p>
+        <h3>${escapeHtml(vendor)}</h3>
         </div>
-        <table class="quick-table stock-table">
-          <thead>
-            <tr>
-              <th>Product Description</th>
-              <th>Brand Name</th>
-              <th>Brand Type</th>
-              ${getStockNumberKeys().map(key => `<th>${key === "k12QualitySalesNumber" ? "Quality Sales Item #" : key === "distributorNumber" ? "Item #" : key === "supc" ? "SUPC" : "APN"}</th>`).join("")}
-              <th>MF#</th>
-              <th>GTIN</th>
-              <th>Packaging</th>
-              <th>Storage</th>
-              <th>Category</th>
-              <th>SO</th>
-              <th></th>
-            </tr>
-          </thead>
-          <tbody>${vendorProducts.map(product => renderStockRow(product, crossStockIndex)).join("")}</tbody>
-        </table>
-      </section>
-    `;
-    })
-    .join("");
+      </div>
+      <span class="count-pill">${total} item${total === 1 ? "" : "s"}</span>
+    </div>
+    <table class="quick-table stock-table">
+      <thead>
+        <tr>
+          <th>Product Description</th>
+          <th>Brand Name</th>
+          <th>Brand Type</th>
+          ${getStockNumberKeys().map(key => `<th>${key === "k12QualitySalesNumber" ? "Quality Sales Item #" : key === "distributorNumber" ? "Item #" : key === "supc" ? "SUPC" : "APN"}</th>`).join("")}
+          <th>MF#</th>
+          <th>GTIN</th>
+          <th>Packaging</th>
+          <th>Storage</th>
+          <th>Category</th>
+          <th>SO</th>
+          <th></th>
+        </tr>
+      </thead>
+      <tbody>${vendorProducts.map(product => renderStockRow(product, crossStockIndex)).join("")}</tbody>
+    </table>
+  </section>
+`;
+
 }
 
 function getVisibleStockProducts() {
   const query = elements.stockSearch.value.trim().toLowerCase();
   const vendor = normalizeVendorName(elements.stockVendorFilter.value).toLowerCase();
   const category = elements.stockCategoryFilter.value.trim().toLowerCase();
-  const group = getActiveStockGroup();
-  return (activeStockList === "k12" ? getK12Products() : stockProducts)
-    .filter((product) => {
-      if (elements.stockHideSpecialOrder.checked && isSpecialOrderOnly(product)) return false;
-      if (group && activeStockList !== "k12" && !stockProductMatchesGroup(product, group)) return false;
-      if (elements.stockDistributorFilter.value && product.distributor !== elements.stockDistributorFilter.value) return false;
-      if (elements.stockStorageFilter.value && product.storage !== elements.stockStorageFilter.value) return false;
-      if (elements.stockBrandTypeFilter.value && product.brandType !== elements.stockBrandTypeFilter.value) return false;
-      if (vendor && normalizeVendorName(product.vendor).toLowerCase() !== vendor) return false;
-      if (category && product.category.toLowerCase() !== category) return false;
-      if (query && !getStockSearchText(product).includes(query)) return false;
-      return true;
-    })
-    .sort((a, b) => window.foodBrokerProducts.compare(a, b) || a.distributor.localeCompare(b.distributor) || a.vendor.localeCompare(b.vendor));
+  const hideSpecial = elements.stockHideSpecialOrder.checked;
+  const distributor = elements.stockDistributorFilter.value;
+  const storage = elements.stockStorageFilter.value;
+  const brand = elements.stockBrandTypeFilter.value;
+  return stockSearchIndex().rows.filter(row => {
+    const product = row.product;
+    return !(hideSpecial && isSpecialOrderOnly(product)) &&
+      (!distributor || product.distributor === distributor) &&
+      (!storage || product.storage === storage) && (!brand || product.brandType === brand) &&
+      (!vendor || row.vendor.toLowerCase() === vendor) &&
+      (!category || product.category.toLowerCase() === category) &&
+      (!query || row.text.includes(query));
+  }).map(row => row.product);
 }
 
 function getStockSearchText(product) {
@@ -5519,15 +5607,6 @@ function getStockNumberKeys() {
   if (activeStockList === "k12") keys.push("k12QualitySalesNumber");
   else if (activeStockList === "all" || activeStockList === "linford") keys.push("distributorNumber");
   return keys;
-}
-
-function bindStockActions() {
-  elements.stockTable.querySelectorAll("[data-stock-edit]").forEach((button) => {
-    button.addEventListener("click", () => {
-      const product = stockProducts.find((item) => item.id === button.dataset.stockEdit);
-      if (product) openStockForm(product);
-    });
-  });
 }
 
 function updateStockVendorSuggestions() {
@@ -6075,11 +6154,9 @@ function updateStockCategorySuggestions() {
   elements.stockCategorySuggestions.innerHTML = categories.map((category) => `<option value="${escapeAttribute(category)}"></option>`).join("");
 }
 
-function updateStockFilterOptions() {
+function updateStockFilterOptions(groupedProducts) {
   const selectedVendor = normalizeVendorName(elements.stockVendorFilter.value);
   const selectedCategory = elements.stockCategoryFilter.value;
-  const group = getActiveStockGroup();
-  const groupedProducts = activeStockList === "k12" ? getK12Products() : stockProducts.filter(product => stockProductMatchesGroup(product, group));
   const vendors = window.foodBrokerVendors.options(groupedProducts.map(product => product.vendor));
   const categories = [...new Set(stockDefaultCategories.concat(groupedProducts.map((product) => product.category.trim()).filter(Boolean)))].sort((a, b) => a.localeCompare(b));
   elements.stockVendorFilter.innerHTML = `<option value="">All</option>${vendors.map((vendor) => `<option value="${escapeAttribute(vendor)}">${escapeHtml(vendor)}</option>`).join("")}`;
@@ -7216,9 +7293,26 @@ function withMarketProductNote(owner, productOrId, patch) {
 }
 
 function getMarketVisitProducts(visit) {
-  const selectedStock = (visit.productIds || []).map(id => stockProducts.find(product => product.id === id)).filter(Boolean);
-  const selectedNew = (visit.newProductIds || []).map(resolveEventProduct).filter(Boolean);
-  return window.foodBrokerProducts.choices([...selectedStock, ...selectedNew], stockProducts);
+  // The agenda, timeline and print picker all read the same visit lineups.
+  // Reuse them until the catalog, workspace or selected IDs change.
+  const mode = window.foodBrokerWorkspace?.getMode?.();
+  let cache = getMarketVisitProducts.cache;
+  if (!cache || cache.stock !== stockProducts || cache.library !== eventProducts || cache.mode !== mode ||
+      cache.stockCount !== stockProducts.length || cache.libraryCount !== eventProducts.length) {
+    cache = getMarketVisitProducts.cache = {stock: stockProducts, library: eventProducts, mode,
+      stockCount: stockProducts.length, libraryCount: eventProducts.length,
+      stockById: new Map(stockProducts.map(p => [p.id, p])),
+      newById: new Map(eventProducts.map(p => [p.id, p])), visits: new WeakMap()};
+  }
+  const signature = JSON.stringify([visit.productIds, visit.newProductIds]);
+  const previous = cache.visits.get(visit);
+  if (previous?.signature === signature) return previous.products;
+  const rows = [...(visit.productIds || []).map(id => cache.stockById.get(id)),
+    ...(visit.newProductIds || []).map(id => cache.newById.get(id))].filter(Boolean);
+  if (rows.length) cache.lookup ||= window.foodBrokerProducts.createStockLookup(stockProducts);
+  const products = rows.length ? cache.lookup.choices(rows) : [];
+  cache.visits.set(visit, {signature, products});
+  return products;
 }
 
 function getProductsByVendor(vendor) {
@@ -9450,6 +9544,11 @@ function openForm(card) {
   elements.dialog.showModal();
   updateVendorControls();
   setTimeout(() => (card ? elements.dialogTitle : elements.account).focus(), 0);
+  // Prepare the first product search while the user is filling out the lead.
+  // Focus/input still builds it synchronously if the browser hasn't been idle.
+  window.requestIdleCallback?.(() => {
+    if (elements.dialog.open && leadProductSuggestionsDirty) rebuildLeadProductSuggestions();
+  });
 }
 
 function closeForm() {
@@ -10736,8 +10835,14 @@ function rebuildTimelineSearchSuggestions() {
   // This is a vocabulary of search terms, so it does not need to resolve and
   // group the entire catalog again for every lead distributor and visit.
   const selectedNewIds = new Set(marketVisits.flatMap(visit => visit.newProductIds || []));
+  const workspace = window.foodBrokerWorkspace;
+  const mode = workspace?.getMode?.();
+  const first = [], remaining = [];
+  for (const product of stockProducts) {
+    (workspace?.isPreferredStock?.(product, mode) ? first : remaining).push(product);
+  }
   const products = [
-    ...stockProducts,
+    ...first, ...remaining,
     ...cards.flatMap(normalizeProducts),
     ...eventProducts.filter(product => selectedNewIds.has(product.id))
   ];
@@ -10758,19 +10863,24 @@ function rebuildTimelineSearchSuggestions() {
     .map((value) => String(value || "").trim())
     .filter(Boolean);
   const seen = new Set();
-  elements.timelineSearchSuggestions.innerHTML = [...productSuggestions, ...suggestions.sort((a, b) => a.localeCompare(b))]
+  const values = [...productSuggestions, ...suggestions.sort((a, b) => a.localeCompare(b))]
     .map((value) => String(value || "").trim())
     .filter((value) => {
       const key = value.replace(/\s+/g, " ").toLocaleLowerCase();
       if (!key || seen.has(key)) return false;
       seen.add(key);
       return true;
-    })
-    .map((value) => `<option value="${escapeAttribute(value)}"></option>`)
-    .join("");
+    });
+  const list = elements.timelineSearchSuggestions;
+  const menus = new Map();
+  if (elements.timelineSearches?.length && elements.timelineSearches.every(input => input.dataset.suggestionList === list.id)) {
+    menus.set(list, values.map(value => ({value, search: value.toLocaleLowerCase()})));
+  } else {
+    list.innerHTML = values.map(value => `<option value="${escapeAttribute(value)}"></option>`).join("");
+  }
   timelineSuggestionsDirty = false;
   rebuildTimelineSearchSuggestions.stocks = stockProducts;
-  rebuildTimelineSearchSuggestions.version = {};
+  rebuildTimelineSearchSuggestions.version = {mode, menus};
 }
 
 function getVendorNames() {
@@ -10817,17 +10927,33 @@ function rebuildLeadProductSuggestions() {
     leadProductSuggestionsDirty = false;
     return;
   }
-  elements.apnSuggestions.innerHTML = getProductDirectory(elements.leadDistributor?.value ?? preferredLeadDistributor())
-    .map((product) => {
-      const label = [product.description, product.vendor].filter(Boolean).join(" - ");
-      return `<option value="${escapeAttribute(product.number)}" label="${escapeAttribute(label)}"></option>`;
-    })
-    .join("");
-  elements.productSearchSuggestions.innerHTML = products
-    .map((product) => `<option value="${escapeAttribute(product.label)}" data-search="${escapeAttribute(window.foodBrokerProducts.searchable(product))}"></option>`)
-    .join("");
+  const menus = new Map();
+  const numbers = getProductDirectory(distributor);
+  const label = product => [product.description, product.vendor].filter(Boolean).join(" - ");
+  if (elements.productSearch?.dataset?.suggestionList === "productSearchSuggestions" &&
+      !document.querySelector('input[list="apnSuggestions"],input[list="productSearchSuggestions"]')) {
+    // Enhanced inputs read these arrays directly. Avoid creating and reparsing
+    // thousands of hidden option elements on the first keypress.
+    const entries = (rows, valueOf, detail) => {
+      const seen = new Set(), values = [];
+      for (const row of rows) {
+        const value = valueOf(row).trim(), key = value.replace(/\s+/g, " ").toLocaleLowerCase();
+        if (!key || seen.has(key)) continue;
+        seen.add(key);
+        values.push({value, search: (value + " " + detail(row)).toLocaleLowerCase()});
+      }
+      return values;
+    };
+    menus.set(elements.apnSuggestions, entries(numbers, product => product.number, label));
+    menus.set(elements.productSearchSuggestions, entries(products, product => product.label, window.foodBrokerProducts.searchable));
+  } else {
+    elements.apnSuggestions.innerHTML = numbers.map(product =>
+      `<option value="${escapeAttribute(product.number)}" label="${escapeAttribute(label(product))}"></option>`).join("");
+    elements.productSearchSuggestions.innerHTML = products.map(product =>
+      `<option value="${escapeAttribute(product.label)}" data-search="${escapeAttribute(window.foodBrokerProducts.searchable(product))}"></option>`).join("");
+  }
   leadProductSuggestionsDirty = false;
-  rebuildLeadProductSuggestions.sources = {stocks: stockProducts, leads: cards, distributor, products};
+  rebuildLeadProductSuggestions.sources = {stocks:stockProducts, leads:cards, distributor, products, menus, mode:window.foodBrokerWorkspace?.getMode?.()};
 }
 
 function getInputSuggestionList(input) {
@@ -10840,11 +10966,13 @@ function getInputSuggestionList(input) {
 
 function refreshFocusedSuggestions(event) {
   const list = getInputSuggestionList(event.target);
-  if (list && list === elements.timelineSearchSuggestions && (timelineSuggestionsDirty || rebuildTimelineSearchSuggestions.stocks !== stockProducts)) rebuildTimelineSearchSuggestions();
+  if (list && list === elements.timelineSearchSuggestions && (timelineSuggestionsDirty || rebuildTimelineSearchSuggestions.stocks !== stockProducts ||
+      rebuildTimelineSearchSuggestions.version?.mode !== window.foodBrokerWorkspace?.getMode?.())) rebuildTimelineSearchSuggestions();
   if (list && [elements.apnSuggestions, elements.productSearchSuggestions].includes(list)) {
     const sources = rebuildLeadProductSuggestions.sources;
     const distributor = elements.leadDistributor?.value ?? preferredLeadDistributor();
-    if (leadProductSuggestionsDirty || sources?.stocks !== stockProducts || sources?.leads !== cards || sources?.distributor !== distributor) rebuildLeadProductSuggestions();
+    if (leadProductSuggestionsDirty || sources?.stocks !== stockProducts || sources?.leads !== cards || sources?.distributor !== distributor ||
+        sources?.mode !== window.foodBrokerWorkspace?.getMode?.()) rebuildLeadProductSuggestions();
   }
 }
 document.addEventListener("focusin", refreshFocusedSuggestions);

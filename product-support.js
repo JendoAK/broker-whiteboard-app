@@ -29,7 +29,7 @@
   }
   function collection() { return state[state.collection]; }
   function key(kind, id) { return kind + ":" + id; }
-  function productFromKey(value) { const n = value.indexOf(":"); return state[value.slice(0, n)]?.find(p => text(p.id) === value.slice(n + 1)); }
+  function productFromKey(value) { return productIndex().byKey.get(value); }
   function productLocked(p) { return Boolean(p.readOnly || p.linkedStockId || p.stockLockedAt || p.canonicalStockId); }
   function family(p) {
     const d = normal(p.distributor);
@@ -109,6 +109,7 @@
     if (view === "samples") window.foodBrokerSupportSamples?.show();
   }
   function clearSensitive() {
+    catalogCache = null;
     window.foodBrokerSupportDirectory?.clear();
     window.foodBrokerSupportSamples?.clear();
     state.generation++; state.request++; state.userId = ""; state.stock = []; state.new = []; state.events = []; state.selected.clear(); state.editing = null; state.attachments = []; state.attachmentsChanged = false; state.importRows = []; state.importRunning = false; state.saving = false; state.readingFiles = false; state.loaded = false; state.eventId = ""; state.collection = "stock"; state.schoolOnly = false; state.visibleLimit = pageSize; state.date = "upcoming"; state.view = "products";
@@ -178,11 +179,41 @@
     $("psVendors").innerHTML = vendors.map(v => `<option value="${esc(v)}"></option>`).join("");
     $("psCategories").innerHTML = uniqueValues(state.stock, "category").map(v => `<option value="${esc(v)}"></option>`).join("");
   }
+  // This role has its own restricted catalog, with no team workspace preference.
+  // Share a single index between its product list and its print picker.
+  let catalogCache;
+  function productIndex() {
+    if (catalogCache?.stock === state.stock && catalogCache.new === state.new) return catalogCache;
+    const stockSet = new Set(state.stock), byKey = new Map();
+    const schools = new Set(state.stock.filter(p => p.k12).map(schoolFamily));
+    const collate = new Intl.Collator(undefined, {sensitivity:"base",numeric:true}).compare;
+    const rows = [];
+    for (const kind of ["stock", "new"]) {
+      for (const product of state[kind]) {
+        const id = key(kind,product.id);
+        const vendor = printVendorName(product);
+        byKey.set(id,product);
+        rows.push({id, kind, product, vendor, vendorKey:normal(vendor), distributor:family(product),
+          school:schools.has(schoolFamily(product)),
+          text:normal([description(product), metadata(product), product.gtin, product.category].join(" "))});
+      }
+    }
+    rows.sort((a,b) => collate(text(a.product.vendor).trim(), text(b.product.vendor).trim()) ||
+      description(a.product).localeCompare(description(b.product)));
+    const printable = new Map();
+    for (const row of rows) {
+      const link = row.product.canonicalStockId || row.product.linkedStockId;
+      if (row.kind === "new" && link && byKey.has(key("stock",link))) continue;
+      printable.set(row.id,row);
+    }
+    return catalogCache = {stock:state.stock, new:state.new, rows, byKey, stockSet, printable:[...printable.values()]};
+  }
   function shownProducts() {
-    const words = normal($("psSearch").value).split(/\s+/).filter(Boolean), vendor = $("psVendor").value, distributor = $("psDistributor").value;
-    const schoolFamilies = state.schoolOnly ? new Set(state.stock.filter(p => p.k12).map(schoolFamily)) : null;
-    return collection().filter(p => (!schoolFamilies || schoolFamilies.has(schoolFamily(p))) && (!vendor || p.vendor === vendor) && (!distributor || family(p) === distributor) && words.every(word => normal([description(p), metadata(p), p.gtin, p.category].join(" ")).includes(word)))
-      .sort((a, b) => text(a.vendor).trim().localeCompare(text(b.vendor).trim(), undefined, {sensitivity:"base",numeric:true}) || description(a).localeCompare(description(b)));
+    const words = normal($("psSearch").value).split(/\s+/).filter(Boolean);
+    const vendor = $("psVendor").value, distributor = $("psDistributor").value;
+    return productIndex().rows.filter(row => row.kind === state.collection && (!state.schoolOnly || row.school) &&
+      (!vendor || row.product.vendor === vendor) && (!distributor || row.distributor === distributor) &&
+      words.every(word => row.text.includes(word))).map(row => row.product);
   }
   function renderProducts() {
     const products = shownProducts(), visible = products.slice(0, state.visibleLimit), remaining = products.length - visible.length;
@@ -195,7 +226,7 @@
       const selectedKey = key(state.collection, p.id), locked = state.collection === "new" && productLocked(p);
       return `<article class="ps-product-row"><input type="checkbox" data-select-product="${esc(selectedKey)}" aria-label="Select ${esc(description(p))} for printing" ${state.selected.has(selectedKey) ? "checked" : ""} /><div class="ps-product-info"><div class="ps-product-name"><h3>${esc(description(p))}</h3><button type="button" data-edit-product="${esc(p.id)}" aria-label="${locked ? "View" : "Edit"} ${esc(description(p))}">${locked ? "View" : "Edit"}</button></div><p>${esc(metadata(p))}</p>${locked ? '<span class="ps-lock">Stocked · New-product details locked</span>' : ""}</div></article>`;
     }).join("") || '<p class="ps-empty">No products match. Try a different search or filter.</p>';
-    updatePrintSummary();
+    if (state.view === "printing") updatePrintSummary();
   }
   function openProduct(id) {
     if (!allowed() || state.saving) return;
@@ -318,8 +349,8 @@
   function applySavedProduct(kind, product) {
     product = window.foodBrokerVendors.product(product);
     const index = state[kind].findIndex(p => p.id === product.id);
-    if (index < 0) state[kind].push(product); else state[kind][index] = product;
-    refreshFilters(); renderProducts(); updatePrintSummary();
+    state[kind] = index < 0 ? [...state[kind],product] : state[kind].map((p,i) => i === index ? product : p);
+    refreshFilters(); renderProducts();
   }
   function localDate(value) { const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(text(value)); return match ? new Date(+match[1], +match[2] - 1, +match[3], 12) : null; }
   function dateText(value) { const d = localDate(value); return d ? d.toLocaleDateString(undefined, {month:"short", day:"numeric", year:"numeric"}) : text(value); }
@@ -361,33 +392,41 @@
   }
   const printPicker = { collection:"stock", vendor:"", query:"", distributor:"", selectedOnly:false, visibleLimit:pageSize, lastEvent:"" };
   function printReplacement(product) {
-    const linked=product?.canonicalStockId || product?.linkedStockId;
-    return linked ? state.stock.find(p=>text(p.id)===text(linked)) || product : product;
+    const linked = product?.canonicalStockId || product?.linkedStockId;
+    return linked ? productFromKey(key("stock",linked)) || product : product;
   }
-  function printKey(product) {return key(state.stock.includes(product)?"stock":"new",product.id);}
-  function printCatalogEntries() {
-    const rows=[...state.stock.map(product=>({product,kind:"stock"})),...state.new.filter(product=>printReplacement(product)===product).map(product=>({product,kind:"new"}))];
-    return [...new Map(rows.map(row=>[printKey(row.product),row])).values()];
-  }
+  function printKey(product) {return key(productIndex().stockSet.has(product) ? "stock" : "new",product.id);}
+  function printCatalogEntries() {return productIndex().printable;}
   function selectedPrintKeys() {return new Set([...state.selected].map(productFromKey).filter(Boolean).map(printReplacement).map(printKey));}
-  function matchingPrintCatalog() {
-    const words=normal(printPicker.query).split(/\s+/).filter(Boolean), selected=selectedPrintKeys();
-    return printCatalogEntries().filter(row=>(printPicker.selectedOnly?selected.has(printKey(row.product)):row.kind===printPicker.collection) && (!printPicker.distributor || family(row.product)===printPicker.distributor) && words.every(word=>normal([description(row.product),metadata(row.product),row.product.gtin].join(" ")).includes(word)))
-      .sort((a,b)=>text(a.product.vendor).localeCompare(text(b.product.vendor),undefined,{sensitivity:"base",numeric:true}) || description(a.product).localeCompare(description(b.product)));
+  function matchingPrintCatalog(selected = selectedPrintKeys()) {
+    const words = normal(printPicker.query).split(/\s+/).filter(Boolean);
+    return printCatalogEntries().filter(row => (printPicker.selectedOnly ? selected.has(row.id) : row.kind === printPicker.collection) &&
+      (!printPicker.distributor || row.distributor === printPicker.distributor) && words.every(word => row.text.includes(word)));
   }
   function printVendorName(product) {return text(product.vendor).trim() || "Other / no vendor";}
-  function shownPrintCatalog() {return matchingPrintCatalog().filter(row=>!printPicker.vendor || normal(printVendorName(row.product))===normal(printPicker.vendor));}
+  function shownPrintCatalog(matches = matchingPrintCatalog()) {
+    const vendor = normal(printPicker.vendor);
+    return vendor ? matches.filter(row => row.vendorKey === vendor) : matches;
+  }
   function renderPrintCatalog() {
-    if(!allowed())return;
-    const matches=matchingPrintCatalog(),selected=selectedPrintKeys(),vendors=[...new Map(printCatalogEntries().filter(row=>(printPicker.selectedOnly || row.kind===printPicker.collection) && (!printPicker.distributor || family(row.product)===printPicker.distributor)).map(row=>{const name=printVendorName(row.product);return [normal(name),name];})).values()].sort((a,b)=>a.localeCompare(b,undefined,{sensitivity:"base",numeric:true}));
+    if (!allowed()) return;
+    const selected = selectedPrintKeys(), matches = matchingPrintCatalog(selected);
+    const names = new Map(), counts = new Map();
+    for (const row of printCatalogEntries()) {
+      if (!printPicker.selectedOnly && row.kind !== printPicker.collection) continue;
+      if (printPicker.distributor && row.distributor !== printPicker.distributor) continue;
+      names.set(row.vendorKey,row.vendor);
+    }
+    for (const row of matches) counts.set(row.vendorKey,(counts.get(row.vendorKey) || 0) + 1);
+    const vendors = [...names.values()].sort(new Intl.Collator(undefined,{sensitivity:"base",numeric:true}).compare);
     if(printPicker.vendor && !vendors.includes(printPicker.vendor))printPicker.vendor="";
     $("pspVendor").innerHTML='<option value="">All vendors</option>'+vendors.map(v=>'<option value="'+esc(v)+'">'+esc(v)+'</option>').join("");
     $("pspVendor").value=printPicker.vendor;
-    $("pspVendorButtons").innerHTML=[["","All vendors",matches.length],...vendors.map(v=>[v,v,matches.filter(row=>normal(printVendorName(row.product))===normal(v)).length])].map(([value,name,count])=>'<button type="button" data-psp-vendor="'+esc(value)+'" aria-pressed="'+(value===printPicker.vendor)+'"><span>'+esc(name)+'</span><small>'+count+'</small></button>').join("");
+    $("pspVendorButtons").innerHTML=[["","All vendors",matches.length],...vendors.map(v=>[v,v,counts.get(normal(v)) || 0])].map(([value,name,count])=>'<button type="button" data-psp-vendor="'+esc(value)+'" aria-pressed="'+(value===printPicker.vendor)+'"><span>'+esc(name)+'</span><small>'+count+'</small></button>').join("");
     $("pspCollection").value=printPicker.collection;$("pspCollection").disabled=printPicker.selectedOnly;
     $("pspDistributor").value=printPicker.distributor;$("pspSearch").value=printPicker.query;
     $("pspSelectedOnly").setAttribute("aria-pressed",String(printPicker.selectedOnly));
-    const found=shownPrintCatalog(),visible=found.slice(0,printPicker.visibleLimit);
+    const found=shownPrintCatalog(matches),visible=found.slice(0,printPicker.visibleLimit);
     let vendor="";
     $("pspProductList").innerHTML=visible.map(({product})=>{
       const name=printVendorName(product),heading=normal(name)!==vendor?'<h4 class="pc-vendor-heading">'+esc(name)+'</h4>':"";vendor=normal(name);
@@ -460,7 +499,7 @@
     if (source === "shown") return shownProducts();
     if (source.startsWith("event:")) { const event = state.events.find(e => text(e.id) === source.slice(6)); return window.foodBrokerSupportLabels.isPrintableEvent(event) ? eventProducts(event) : []; }
     const products = [...state.selected].map(productFromKey).filter(Boolean).map(printReplacement);
-    return [...new Map(products.map(p => [key(state.stock.includes(p)?"stock":"new",p.id), p])).values()];
+    return [...new Map(products.map(p => [printKey(p), p])).values()];
   }
   function renderPrintCount() {
     const count=labelPrint?.getProducts().length || 0;
