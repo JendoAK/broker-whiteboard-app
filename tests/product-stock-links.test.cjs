@@ -354,7 +354,7 @@ test('the visit search and its catalog and styles share the offline cache versio
  const html=fs.readFileSync(path.join(root,'index.html'),'utf8');
  const worker=fs.readFileSync(path.join(root,'service-worker.js'),'utf8').split('self.addEventListener')[0];
  const shell=vm.runInNewContext(worker+'\nAPP_SHELL;');
- for(const name of ['product-catalog.js','market-visit-layout.js','visit-panels.css']){
+ for(const name of ['product-catalog.js','market-visit-favorites.js','market-visit-layout.js','visit-panels.css']){
   const urls=shell.filter(url=>url.startsWith('./'+name+'?v='));
   assert.equal(urls.length,1,name);
   assert.ok(html.includes('"'+urls[0].slice(2)+'"'),name);

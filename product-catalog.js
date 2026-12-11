@@ -186,7 +186,14 @@
   function visitChoices(source, library, selected, stocks, isPreferred) {
     // Validate the stock index once for the whole library, rather than once per item.
     const index = stockIndex(stocks);
-    const unlocked = library.filter(item => !item.linkedStockId && !item.stockLockedAt && !stockMatch(item, stocks, index));
+    const unlocked = [], libraryIdsByStockId = new Map();
+    for (const item of library) {
+      const stockId = item.linkedStockId || item.canonicalStockId || stockMatch(item, stocks, index)?.id;
+      if (stockId) {
+        if (!libraryIdsByStockId.has(stockId)) libraryIdsByStockId.set(stockId, []);
+        libraryIdsByStockId.get(stockId).push(item.id);
+      } else if (!item.stockLockedAt) unlocked.push(item);
+    }
     const preferred = new Set(source.filter(isPreferred).map(item => item.id));
     const rank = item => item.isNewEventProduct ? 2 : preferred.has(item.id) ? 0 : 1;
     const order = (a, b) => rank(a) - rank(b) || compare(a, b);
@@ -199,8 +206,17 @@
         attached.get(token).push(item);
       }
     }
-    return choices([...source, ...unlocked], stocks, order, index)
+    const available = choices([...source, ...unlocked], stocks, order, index)
       .filter(item => !tokens(item).some(token => attached.get(token)?.some(other => same(item, other))));
+    // Keep personal stars on a new item usable after it joins a distributor's stock list.
+    if (libraryIdsByStockId.size) {
+      for (const item of available) {
+        if (item.isNewEventProduct) continue;
+        const libraryIds = item.aliasProductIds.flatMap(id => libraryIdsByStockId.get(id) || []);
+        if (libraryIds.length) item.linkedLibraryIds = libraryIds;
+      }
+    }
+    return available;
   }
 
   // Reuse the validated index for one catalog snapshot. Refresh it when the

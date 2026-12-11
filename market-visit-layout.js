@@ -141,7 +141,8 @@ function openVisitProductsDialog(visitId) {
   const body = dialog.querySelector("[data-visit-entry-body]");
   body.innerHTML = `<div class="section-label-row"><p data-visit-stock-order></p><button class="primary-action" type="button" data-create-visit-product>+ New product</button></div>
     <label><span>Search products, vendor, brand, storage, MF#, APN or SUPC</span><input type="search" data-visit-product-filter /></label>
-    <p class="visit-search-summary" role="status"></p>
+    <div class="visit-favorite-toolbar"><button class="ghost-action" type="button" data-visit-favorites-filter aria-pressed="false">My favorites</button><p class="visit-search-summary" role="status"></p></div>
+    <div class="visit-favorite-status"><span data-favorite-status role="status"></span><button type="button" class="ghost-action" data-retry-favorites hidden>Reload favorites</button></div>
     <div class="visit-product-choices"><button type="button" class="ghost-action" data-more-visit-products>Show more products</button></div>
     <p data-visit-product-message role="status"></p>
     <div class="form-actions"><button class="ghost-action" type="button" data-products-done>Done</button><button class="primary-action" type="button" data-save-visit-products>Add selected products</button></div>`;
@@ -152,6 +153,12 @@ function openVisitProductsDialog(visitId) {
   const more = list.querySelector("[data-more-visit-products]");
   const message = body.querySelector("[data-visit-product-message]");
   const summary = body.querySelector(".visit-search-summary");
+  const favorites = window.foodBrokerVisitFavorites.forCurrentUser();
+  const filter = body.querySelector("[data-visit-favorites-filter]");
+  const favoriteStatus = body.querySelector("[data-favorite-status]");
+  const retry = body.querySelector("[data-retry-favorites]");
+  const saving = new Set();
+  let favoritesOnly = false, favoritesReady = false, loadingFavorites = false;
   let current, matches = [], shown = 0;
   const updateSummary = () => {
     summary.textContent = matches.length.toLocaleString() + (matches.length === 1 ? " result" : " results") + " · " + selected.size + " selected";
@@ -168,17 +175,22 @@ function openVisitProductsDialog(visitId) {
       const details = [product.isNewEventProduct ? "New · Not yet stocked" : "Stocked", !product.isNewEventProduct && product.distributor,
         formatVisitProductCodes(product), product.vendor, product.brandName && "Brand: " + product.brandName,
         product.storage && "Storage: " + product.storage, product.packaging].filter(Boolean).join(" · ");
-      html += `<label class="visit-product-choice"><input type="checkbox" value="${escapeAttribute(product.id)}" ${selected.has(product.id) ? "checked" : ""} /><span><strong>${escapeHtml(product.description)}</strong><small>${escapeHtml(details)}</small></span></label>`;
+      const starLabel = ["Favorite " + product.description, product.packaging, product.distributor].filter(Boolean).join(", ");
+      html += `<div class="visit-favorite-row"><label class="visit-product-choice"><input type="checkbox" value="${escapeAttribute(product.id)}" ${selected.has(product.id) ? "checked" : ""} /><span><strong>${escapeHtml(product.description)}</strong><small>${escapeHtml(details)}</small></span></label><button type="button" class="visit-product-star" data-visit-favorite="${shown}" aria-label="${escapeAttribute(starLabel)}"></button></div>`;
     }
-    more.insertAdjacentHTML("beforebegin", html);
+    const batch = document.createElement("template");
+    batch.innerHTML = html;
+    updateStars(batch.content);
+    more.before(batch.content);
     more.hidden = shown >= matches.length;
   }
-  function renderChoices() {
+  function renderChoices(keepPosition = false) {
     const index = read();
     const query = normalizeProductSearchText(input.value);
-    const results = query ? index.rows.filter(row => row.text.includes(query)) : index.rows;
-    if (current === index && results.length === matches.length && results.every((row, i) => row === matches[i])) {
-      list.scrollTop = 0;
+    let results = query ? index.rows.filter(row => row.text.includes(query)) : index.rows;
+    if (favoritesOnly) results = favoritesReady ? results.filter(row => favorites.has(row.product)) : [];
+    if (current === index && results.length && results.length === matches.length && results.every((row, i) => row === matches[i])) {
+      if (!keepPosition) list.scrollTop = 0;
       return;
     }
     if (current !== index) {
@@ -197,15 +209,100 @@ function openVisitProductsDialog(visitId) {
         }
       }
     }
+    const previousCount = keepPosition ? shown : 0;
+    const previousScroll = keepPosition ? list.scrollTop : 0;
     matches = results;
     shown = 0;
     list.replaceChildren(more);
     more.hidden = true;
-    if (matches.length) appendChoices();
-    else more.insertAdjacentHTML("beforebegin", "<p>No matching products available to add. Use New product to create one.</p>");
-    list.scrollTop = 0;
+    if (matches.length) {
+      do { appendChoices(); } while (shown < Math.min(previousCount, matches.length));
+    } else {
+      let empty = "No matching products available to add. Use New product to create one.";
+      if (favoritesOnly) empty = query ? "No favorites match this search in this visit." : "No favorites available to add. Turn off My favorites and star a product to save it here.";
+      if (favoritesOnly && !favoritesReady) empty = "";
+      if (empty) more.insertAdjacentHTML("beforebegin", `<p>${empty}</p>`);
+    }
+    list.scrollTop = previousScroll;
     updateSummary();
   }
+  function isSaving(product) {
+    return saving.has(product.id) || product.aliasProductIds?.some(id => saving.has(id));
+  }
+  function updateStars(container = list) {
+    for (const button of container.querySelectorAll("[data-visit-favorite]")) {
+      const product = matches[Number(button.dataset.visitFavorite)].product;
+      const starred = favorites.has(product);
+      button.setAttribute("aria-pressed", String(starred));
+      button.setAttribute("aria-disabled", String(!favoritesReady || Boolean(isSaving(product))));
+      button.title = starred ? "Remove from My favorites" : "Add to My favorites";
+    }
+  }
+  function favoriteError(error, text) {
+    if (!favorites.isCurrent()) return;
+    favoritesReady = false;
+    favoriteStatus.textContent = text;
+    retry.hidden = false;
+    window.foodBrokerSaveStatus?.recordError(error, {operation: "Market Visit favorites"});
+  }
+  async function loadFavorites() {
+    if (loadingFavorites) return;
+    loadingFavorites = true;
+    const recovering = !retry.hidden;
+    retry.hidden = true;
+    favoriteStatus.textContent = "Loading favorites…";
+    try {
+      await favorites.load();
+      favoritesReady = true;
+      favoriteStatus.textContent = "";
+      if (recovering) updateSaveStatus();
+    } catch (error) {
+      favoriteError(error, "Your favorites couldn’t be loaded.");
+    } finally {
+      loadingFavorites = false;
+      if (dialog.open) {
+        if (favoritesOnly) renderChoices(true);
+        updateStars();
+      }
+    }
+  }
+  filter.onclick = () => {
+    favoritesOnly = !favoritesOnly;
+    filter.setAttribute("aria-pressed", String(favoritesOnly));
+    renderChoices();
+  };
+  retry.onclick = loadFavorites;
+  list.addEventListener("click", async event => {
+    const button = event.target.closest("[data-visit-favorite]");
+    if (!button || !favoritesReady || !favorites.isCurrent()) return;
+    const product = matches[Number(button.dataset.visitFavorite)].product;
+    if (isSaving(product)) return;
+    const starred = !favorites.has(product);
+    saving.add(product.id);
+    button.setAttribute("aria-disabled", "true");
+    try {
+      await favorites.set(product, starred);
+      if (!dialog.open || !favorites.isCurrent()) return;
+      if (retry.hidden && !loadingFavorites) favoriteStatus.textContent = product.description + (starred ? " added to My favorites." : " removed from My favorites.");
+      if (favoritesOnly && !starred) {
+        const focused = document.activeElement;
+        const focusedRow = focused?.closest(".visit-favorite-row");
+        const index = Number(focusedRow?.querySelector("[data-visit-favorite]")?.dataset.visitFavorite);
+        const keep = matches[index]?.product.id;
+        renderChoices(true);
+        if (focusedRow && list.isConnected && !focused.isConnected) {
+          const next = matches.findIndex(row => row.product.id === keep);
+          const row = list.querySelector(`[data-visit-favorite="${next < 0 ? Math.min(index, matches.length - 1) : next}"]`)?.closest(".visit-favorite-row");
+          (row?.querySelector(focused.matches("input") ? "input" : "button") || filter).focus();
+        }
+      }
+    } catch (error) {
+      favoriteError(error, "Your star couldn’t be confirmed. Reload favorites to check it.");
+    } finally {
+      saving.delete(product.id);
+      if (dialog.open) updateStars();
+    }
+  });
   list.addEventListener("change", event => {
     const box = event.target;
     if (!box.matches('input[type="checkbox"]')) return;
@@ -223,11 +320,18 @@ function openVisitProductsDialog(visitId) {
     const first = previous?.nextElementSibling;
     (first?.matches("h3") ? first.nextElementSibling : first)?.querySelector("input")?.focus();
   };
-  input.oninput = renderChoices;
+  input.oninput = () => renderChoices();
   const refresh = () => { if (read() !== current) renderChoices(); };
   input.addEventListener("focus", refresh);
   window.addEventListener("foodbrokerbase:workspace", refresh);
-  dialog.addEventListener("close", () => window.removeEventListener("foodbrokerbase:workspace", refresh));
+  const checkOwner = () => { if (!favorites.isCurrent() && dialog.open) dialog.close(); };
+  window.addEventListener("foodbrokerbase:auth", checkOwner);
+  window.addEventListener("online", loadFavorites);
+  dialog.addEventListener("close", () => {
+    window.removeEventListener("foodbrokerbase:workspace", refresh);
+    window.removeEventListener("foodbrokerbase:auth", checkOwner);
+    window.removeEventListener("online", loadFavorites);
+  });
   body.querySelector("[data-products-done]").onclick = () => dialog.close();
   body.querySelector("[data-create-visit-product]").onclick = () => openNewVisitProductDialog(visitId, product => {
     renderChoices();
@@ -246,6 +350,7 @@ function openVisitProductsDialog(visitId) {
   renderChoices();
   dialog.showModal();
   input.focus();
+  loadFavorites();
   return dialog;
 }
 
