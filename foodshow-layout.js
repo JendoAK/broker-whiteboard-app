@@ -104,10 +104,14 @@ function openFoodshowConversation(visitId, conversationId = '') {
     for (const key of ['name','organization','role','contact']) dialog.querySelector('[name="'+key+'"]').value = selectedContact.person[key] || '';
     if (selectedContact.contactOperatorId) dialog.querySelector('[name=operatorId]').value = selectedContact.contactOperatorId;
   };
-  dialog.querySelector('[name=operatorId]').onchange = event => {
+  const operatorField = dialog.querySelector('[name=operatorId]');
+  operatorField.onchange = event => {
     const operator = addressBook.find(entry => entry.id === event.target.value);
     if (operator && !dialog.querySelector('[name=organization]').value) dialog.querySelector('[name=organization]').value = operator.operation;
   };
+  window.foodBrokerLastVisit.afterField(operatorField, () => ({ account: { id: operatorField.value,
+    name: operatorField.value ? getOperatorName(operatorField.value) : "" }, chosen: Boolean(operatorField.value),
+    context: { visitId, date: visit.startDate } }), [picker]);
 }
 function renderFoodshowConversationPrint(visit) {
   return `<h2>Conversations &amp; product interests</h2>${visit.conversations.map(resolveFoodshowPerson).map(item => `<h3>${escapeHtml(item.name)}</h3><p>${escapeHtml([item.organization, item.role, item.contact].filter(Boolean).join(' · '))}</p><p>${escapeHtml(item.notes)}</p><ul>${item.interests.map(product => `<li>${escapeHtml(product.vendor)} · ${escapeHtml(product.description)}</li>`).join('')}</ul>${item.followUp ? `<p>Follow-up: ${escapeHtml(item.followUp)}</p>` : ''}`).join('') || '<p>No conversations recorded.</p>'}`;

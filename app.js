@@ -2975,6 +2975,7 @@ async function loadCloudSections(options = {}) {
     cloudRowCache = new Map(rows.map(row => [cloudRowCacheKey(row), row]));
     cloudLastRowFingerprint = getCloudRowFingerprint(rows);
     cloudSyncReady = true;
+    window.foodBrokerLastVisit?.workspaceReady(user.id);
     if (!rows.length && hasLocalAppData()) {
       const saved=await saveCloudSections(undefined, { force: true });
       if(!saved)uploadFailed=true;
@@ -4165,6 +4166,8 @@ function setupSuggestionMenus() {
     menu.style.top = `${openAbove ? rect.top - menu.getBoundingClientRect().height - 5 : rect.bottom + 5}px`;
   };
 
+  // An account history panel can resize a dialog while its suggestion list is open.
+  const hostSize = typeof ResizeObserver === "function" ? new ResizeObserver(positionMenu) : null;
   const setActiveIndex = (index) => {
     const options = Array.from(menu.querySelectorAll(".app-suggestion-option"));
     if (!options.length) return;
@@ -4178,6 +4181,7 @@ function setupSuggestionMenus() {
   };
 
   const hideMenu = () => {
+    hostSize?.disconnect();
     if (activeInput) activeInput.setAttribute("aria-expanded", "false");
     menu.classList.remove("is-open");
     menu.replaceChildren();
@@ -4219,7 +4223,11 @@ function setupSuggestionMenus() {
       return;
     }
 
-    if (activeInput && activeInput !== input) activeInput.setAttribute("aria-expanded", "false");
+    if (activeInput !== input) {
+      activeInput?.setAttribute("aria-expanded", "false");
+      hostSize?.disconnect();
+      if (host.tagName === "DIALOG") hostSize?.observe(host);
+    }
     activeInput = input;
     activeIndex = -1;
     menu.replaceChildren();
@@ -5172,6 +5180,9 @@ function openAddressBookForm(entry) {
   elements.addressStreet.value = existing?.address || "";
   elements.addressNotes.value = existing?.notes || "";
   (existing?.contacts || []).forEach((contact) => addAddressContactRow(contact));
+  window.foodBrokerLastVisit?.bind(elements.addressBookForm.querySelector("[data-last-visit]"), () => ({
+    account: { id: existing?.id, name: elements.addressOperation.value }, chosen: Boolean(existing)
+  }), [elements.addressOperation]);
   elements.addressBookFormDialog.showModal();
   (existing ? elements.addressBookFormTitle : elements.addressOperation).focus({ preventScroll: true });
 }
@@ -6356,6 +6367,7 @@ function renderMarketOperator(visit, operator) {
         </span>
       </summary>
       <div class="market-operator-detail">
+        <div data-last-visit data-last-visit-operator="${escapeAttribute(operator.operatorId)}" data-operator-name="${escapeAttribute(operatorName)}" hidden></div>
         <div class="operator-products-options">
           ${renderOperatorDistributorChoices(operator)}
           ${visit.type === "manufacturer" ? `<div class="operator-products-secondary-actions"><button class="edit-card operator-products-icon" type="button" data-print-operator-products="${escapeAttribute(operator.id)}" aria-label="Print product list" title="Print product list">${renderOperatorActionIcon("print")}</button>${products.length ? `<button class="ghost-action" type="button" data-uncheck-operator-products>Uncheck all</button>` : ""}</div>` : ""}
@@ -6676,6 +6688,7 @@ function renderMarketAgendaCall(call, selectedCallId = "") {
 }
 
 function bindMarketDetailActions(panel, visit) {
+  window.foodBrokerLastVisit?.bindOperators(panel, visit);
   bindMarketArchiveActions(panel);
   bindMarketCallListEditing(panel, visit);
   panel.querySelector("[data-detail-close]")?.addEventListener("click", () => {
@@ -9357,6 +9370,9 @@ function openAccountWindow(card, options = {}) {
     : `${matchingCards.length} note${matchingCards.length === 1 ? "" : "s"}`;
 
   elements.accountNotes.innerHTML = matchingCards.map(renderAccountNote).join("");
+  window.foodBrokerLastVisit?.bind(elements.accountDialog.querySelector("[data-last-visit]"), () => ({
+    account: { id: selected.sourceOperatorId, name: accountName, accountNumber: selected.accountNumber, syscoAccountNumber: selected.syscoAccountNumber }, chosen: true
+  }));
   window.leadSampleFlow?.mountDetails();
   elements.accountNotes.querySelectorAll("[data-edit-id]").forEach((button) => {
     button.addEventListener("click", () => {
@@ -9541,6 +9557,12 @@ function openForm(card) {
 
   updateProductNumberLabels();
   window.leadSampleFlow?.mountEditor(card);
+  window.foodBrokerLastVisit?.bind(elements.form.querySelector("[data-last-visit]"), () => {
+    const name = elements.account.value;
+    const unchanged = card && normalizeOperatorKey(name) === normalizeOperatorKey(card.account);
+    return { account: { name, id: unchanged ? card.sourceOperatorId : "", accountNumber: unchanged ? card.accountNumber : "",
+      syscoAccountNumber: unchanged ? card.syscoAccountNumber : "" }, chosen: Boolean(unchanged) };
+  }, [elements.account]);
   elements.dialog.showModal();
   updateVendorControls();
   setTimeout(() => (card ? elements.dialogTitle : elements.account).focus(), 0);

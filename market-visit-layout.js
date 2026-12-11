@@ -412,6 +412,10 @@ function openVisitOperatorDialog(visitId, operatorId = "") {
     dialog.addEventListener("close", () => { if (!saved) saveMarketOperatorDetails(visitId, operatorId, body); });
   } else {
     body.innerHTML = `<form><label><span>Operator / organization</span><input name="operator" list="visitNewOperatorSuggestions" required minlength="2" autocomplete="off" /></label><datalist id="visitNewOperatorSuggestions">${renderMarketOperatorSuggestionOptions()}</datalist><p role="alert" data-operator-error></p><div class="form-actions"><button class="primary-action" type="submit">Add operator</button></div></form>`;
+    const operatorInput = body.querySelector('input[name="operator"]');
+    operatorInput.setAttribute("data-suggestions-typing", "");
+    window.foodBrokerLastVisit.afterField(operatorInput, () => ({ account: { name: operatorInput.value },
+      context: { visitId, date: visit.startDate } }));
     body.querySelector("form").onsubmit = event => {
       event.preventDefault();
       const current = marketVisits.find(item => item.id === visitId);

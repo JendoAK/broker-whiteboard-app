@@ -1,4 +1,15 @@
 @media screen {
+  [data-last-visit] {min-width: 0; text-transform: none; font-weight: 400;}
+  [data-last-visit][hidden] {display: none;}
+  .last-visit-panel {background: #f1f6f3; color: #263f39; border: 1px solid #bad0c7; border-radius: 9px; overflow-wrap: anywhere;}
+  .last-visit-panel > summary {padding: 10px 12px; min-height: 42px; color: #205d57; font-weight: 750; cursor: pointer;}
+  .last-visit-panel > summary:focus-visible {outline: 2px solid #205d57; outline-offset: -3px;}
+  .last-visit-body {padding: 0 12px 12px; max-height: 21rem; overflow: auto; font-size: .9rem; line-height: 1.4;}
+  .last-visit-body p, .last-visit-body ul {margin: 3px 0 0;}
+  .last-visit-body h4 {margin: 10px 0 0; color: #205d57;}
+  .last-visit-body ul {padding-left: 20px;}
+  .last-visit-body li + li {margin-top: 4px;}
+  .last-visit-text {white-space: pre-line;}
   .visit-entry-dialog .visit-search-summary {
     margin: 8px 0 0; font-size: 13px; font-weight: 700; color: #385d55;
   }
@@ -29,6 +40,8 @@
   .visit-entry-dialog [data-more-visit-products][hidden] {display: none;}
   .visit-entry-dialog [data-product-overview-list] [hidden] {display: none !important;}
 }
+
+@media print { [data-last-visit] {display: none !important;} }
 
 /* Give the visit's product lineup more room without changing printed lists. */
 @media screen {

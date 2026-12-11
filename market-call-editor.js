@@ -64,6 +64,12 @@ function openMarketCallEditor(visitId, callId, newKind = "") {
   if (operatorInput) {
     bindSuggestionList(operatorInput, "marketCallOperatorSuggestions");
     form.insertAdjacentHTML("beforeend", `<datalist id="marketCallOperatorSuggestions">${renderMarketOperatorSuggestionOptions()}</datalist>`);
+    const dateField = form.elements.namedItem("date"), timeField = form.elements.namedItem("startTime");
+    window.foodBrokerLastVisit.afterField(operatorInput, () => {
+      const same = !newKind && normalizeOperatorKey(operatorInput.value) === normalizeOperatorKey(values.operatorName);
+      return { account: { name: operatorInput.value, id: same ? call.operatorId : "" },
+        context: { visitId, date: dateField.value || visit.startDate, time: timeField.value }, chosen: same };
+    }, [dateField, timeField]);
   }
   // Permit an existing out-of-range date to be corrected without making it invalid merely on open.
   const minDate = [visit.startDate, call.date].filter(Boolean).sort()[0];
