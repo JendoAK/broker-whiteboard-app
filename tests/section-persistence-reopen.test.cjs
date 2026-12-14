@@ -309,21 +309,31 @@ function entryEditors(c,kind,id='') {
     syncLeadProductsToStock(){},showBoardSaveFailure(){},stampSharedRecord:value=>value,
     closeForm(){closed=true;},closeTodoForm(){closed=true;},closeAddressBookForm(){closed=true;},render(){},renderArchive(){},renderTodoBoard(){},renderAddressBook(){},updateAccountSuggestions(){},updateSalesRepSuggestions(){},updateVendorControls(){},updateTimelineSearchSuggestions(){},
     activeContactFilter:'all',peopleContactKey:person=>person.id||[person.name,person.organization].join('::'),attachContactValueSuggestions(){},renderContactExtraField:()=>'',renderPeopleContacts(){},applyContactNameCorrections(){},escapeAttribute:value=>String(value||''),escapeHtml:value=>String(value||'')});
-  c.window.foodBrokerContactDirectory={normalizeContact:person=>({...person,groups:person.groups||[],extraFields:person.extraFields||[]}),isSchool:()=>false,schoolName:person=>person.schoolName||''};
+  vm.runInContext(fs.readFileSync(path.join(__dirname,'../contact-directory-model.js'),'utf8'),c);
   const contactValues={name:'Persistence QA contact',organization:'Test company',role:'Buyer',email:'person@example.invalid',phone:'907-555-0103',category:'Distributor',groups:'Test group, North',notes:'Saved contact notes',schoolName:'',location:'Anchorage',address:'Test address',website:'https://example.invalid'};
-  const contactForm={values:contactValues};
-  const body={innerHTML:'',querySelector:selector=>selector==='form'?contactForm:selector==='[data-contact-error]'?error:{addEventListener(){}},querySelectorAll:()=>[{querySelector:selector=>({value:selector==='[data-extra-label]'?'Territory':'North'})}]};
-  const dialog={querySelector:()=>body,showModal(){},close(){closed=true;}};
+  const controls=Object.fromEntries(Object.entries(contactValues).map(([key,value])=>[key,{value,addEventListener(){},focus(){}}]));
+  const labels=Object.keys(contactValues).filter(key=>key!=='category').map(field=>({dataset:{field},querySelector:()=>({})}));
+  const grid={append(){}};
+  const contactForm={values:contactValues,elements:{...controls,namedItem:key=>controls[key]},
+    querySelector:selector=>selector==='[data-contact-error]'?error:selector==='[data-main-fields] input'?controls.name:grid,querySelectorAll:()=>labels};
+  const choice={dataset:{contactCategory:'Distributor'}},chooser={querySelector:()=>choice,querySelectorAll:()=>[choice]};
+  const body={innerHTML:'',querySelector:selector=>selector==='form'?contactForm:selector==='.contact-chooser'?chooser:selector==='[data-contact-error]'?error:{addEventListener(){}},querySelectorAll:()=>[{querySelector:selector=>({value:selector==='[data-extra-label]'?'Territory':'North'})}]};
+  const dialog={classList:{add(){}},setAttribute(){},querySelector:()=>body,showModal(){},close(){closed=true;}};
   c.createVisitDialog=()=>dialog;
   c.FormData=class {constructor(form){this.form=form;}[Symbol.iterator](){return Object.entries(this.form.values)[Symbol.iterator]();}};
   const part=(source,name)=>{const start=source.indexOf('function '+name+'('),end=source.indexOf('\nfunction ',start+1);return source.slice(start,end<0?undefined:end);};
   const contacts=fs.readFileSync(path.join(__dirname,'../people-contacts.js'),'utf8');
   for(const name of ['persist','saveCard','buildLeadNoteHistoryForSave','saveTodo','saveAddressBookEntry','archiveAddressBookEntry','restoreAddressBookEntry','restoreCard','restoreTodo']) vm.runInContext(part(app,name),c);
-  for(const name of ['contactCommunicationFields','persistPeopleContacts','openPeopleContactForm','deletePeopleContact'])vm.runInContext(part(contacts,name),c);
+  c.contactCategories = vm.runInContext(contacts.slice(contacts.indexOf('const contactCategories = ')+ 'const contactCategories = '.length,contacts.indexOf('function contactEditorCategory(')),c);
+  for(const name of ['contactCommunicationFields','persistPeopleContacts','isSchoolContact','isSalesRepFor','contactMatchesFilter','contactEditorCategory','contactLayout','openPeopleContactForm','deletePeopleContact'])vm.runInContext(part(contacts,name),c);
   // Load shared form/transaction helpers only if the production source defines them.
   for(const [source,names] of [[app,['showEntrySaveError','clearEntrySaveError','commitAddressBook']],[contacts,['commitPeopleContacts','restorePeopleContact']]])
     for(const name of names)if(source.includes('function '+name+'('))vm.runInContext(part(source,name),c);
-  if(kind==='contact') {c.openPeopleContactForm(c.peopleContacts.find(item=>item.id===id)||{});submit=()=>contactForm.onsubmit({currentTarget:contactForm,preventDefault(){}});}
+  if(kind==='contact') {
+    c.openPeopleContactForm(c.peopleContacts.find(item=>item.id===id)||{});
+    if(!id)choice.onclick();
+    submit=()=>contactForm.onsubmit({currentTarget:contactForm,preventDefault(){}});
+  }
   else submit=()=>c[{lead:'saveCard',task:'saveTodo',operator:'saveAddressBookEntry'}[kind]]();
   return {save:submit,error,closed:()=>closed,form,contactValues};
 }

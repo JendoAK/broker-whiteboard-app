@@ -45,6 +45,37 @@ function setup() {
   return context;
 }
 
+test('Contact categories put the relevant fields first and keep every field editable once', () => {
+  const ctx = setup();
+  for (const category of ['Sales rep','Regional Managers','School','Admin Contact','Vendor','Our team','Distributor','Operator / Restaurant','Other']) {
+    const {labels,primary,secondary} = ctx.contactLayout(category);
+    assert.deepEqual([...primary,...secondary].sort(),Object.keys(labels).sort());
+    if (['Regional Managers','Sales rep'].includes(category)) {
+      assert.ok(primary.includes('location') && primary.includes('organization'));
+      assert.ok(secondary.includes('address') && secondary.includes('schoolName'));
+    }
+    if (category==='School') assert.equal(primary[0],'schoolName');
+  }
+});
+
+test('Existing vendor and distributor contacts use their roles to select an editing layout', () => {
+  const ctx = setup();
+  assert.equal(ctx.contactEditorCategory({category:'Vendor',role:'Regional Sales Manager'}),'Regional Managers');
+  assert.equal(ctx.contactEditorCategory({category:'Vendor',role:'National Sales Manager'}),'Vendor');
+  assert.equal(ctx.contactEditorCategory({category:'Distributor',role:'Sales Representative'}),'Sales rep');
+  assert.equal(ctx.contactEditorCategory({category:'Other',schoolName:'Neighborhood School'}),'School');
+  assert.equal(ctx.contactEditorCategory({category:'Board members'}),'Board members');
+});
+
+test('The sales rep category accepts a custom job title and stays scoped to the selected company', () => {
+  const ctx = setup();
+  const rep = {category:'Sales rep',role:'Account executive',organization:'Sysco'};
+  assert.equal(ctx.contactMatchesFilter(rep,'sales'),true);
+  assert.equal(ctx.isSalesRepFor(rep,'sysco'),true);
+  assert.equal(ctx.isSalesRepFor(rep,'usfoods'),false);
+  assert.equal(ctx.contactMatchesFilter({...rep,category:'Distributor'},'sales'),false);
+});
+
 function field(context, id) {
   const tag = markup.match(new RegExp('<input id="' + id + '"[^>]*>'))[0];
   assert.doesNotMatch(tag, /\slist=/);

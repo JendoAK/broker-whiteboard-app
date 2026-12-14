@@ -58,7 +58,7 @@ function persistPeopleContacts() {
   renderPeopleContacts();
 }
 function isSalesRepFor(person, group) {
-  return /\bsales\s+rep(?:resentative)?\b/i.test(person.role) &&
+  return (person.category === 'Sales rep' || /\bsales\s+rep(?:resentative)?\b/i.test(person.role)) &&
     (group === 'all' || contactMatchesFilter(person.organization ? {organization:person.organization} : person, group));
 }
 
@@ -84,7 +84,7 @@ function getPeopleDirectory({repGroup, contactRole, vendor} = {}) {
     if (repGroup) return isSalesRepFor(person, repGroup);
     if (selectedVendor && vendorKey(person.organization) !== selectedVendor) return false;
     if (contactRole === 'regional') return contactMatchesFilter(person, 'regional');
-    if (contactRole === 'vendor') return Boolean(selectedVendor) || person.category === 'Vendor' || /^vendor contact$/i.test(person.role);
+    if (contactRole === 'vendor') return Boolean(selectedVendor) || ['Vendor','Regional Managers'].includes(person.category) || /^vendor contact$/i.test(person.role);
     return true;
   };
   const result = new Map();
@@ -138,6 +138,7 @@ function isSchoolContact(person) {
   return window.foodBrokerContactDirectory.isSchool(person);
 }
 function contactMatchesFilter(person, filter = activeContactFilter) {
+  if (filter === 'sales') return isSalesRepFor(person,'all');
   return window.foodBrokerContactDirectory.matchesGroup(person,filter);
 }
 function renderContactActions(person) {
@@ -159,7 +160,9 @@ function renderContactCommunication(person) {
   const values = [['Email',person.email],['Phone',person.phone]];
   return values.filter(([,value])=>value).map(([label,value])=>{
     const email=label==='Email' && /^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(value);
-    const shown=email?'<a href="mailto:'+escapeAttribute(encodeURIComponent(value))+'">'+escapeHtml(value)+'</a>':escapeHtml(value);
+    const phone=label==='Phone' && /^[+\d() .-]+$/.test(value) && value.replace(/\D/g,'').length>=7;
+    const link=email?'mailto:'+encodeURIComponent(value):phone?'tel:'+value.replace(/[^+\d]/g,''):'';
+    const shown=link?'<a href="'+escapeAttribute(link)+'">'+escapeHtml(value)+'</a>':escapeHtml(value);
     return '<div><span>'+escapeHtml(label)+'</span><strong>'+shown+'</strong></div>';
   }).join('');
 }
@@ -173,10 +176,32 @@ function openPeopleContactView(key,school = false) {
   const title=group?group.name:peopleContactDisplayName(person),view=model.presentation(people,{title});
   const dialog=createVisitDialog(title);dialog.classList.add('contact-view-dialog');dialog.dataset.peopleContactView='true';peopleContactViewDialog=dialog;
   const body=dialog.querySelector('[data-visit-entry-body]');
-  body.innerHTML='<div class="contact-view-intro"><span>'+(school?'School contacts':escapeHtml(person.category && !['Other','Operator / Restaurant'].includes(person.category)?person.category:'Contact'))+'</span>'+(school?'<p>'+people.length+' contact'+(people.length===1?'':'s')+'</p>':'')+'</div>'+'<div class="contact-view-people">'+view.people.map(item=>{
-    const p=item.person;
-    return '<article class="contact-view-person"><header><div>'+(school?'<h3>'+escapeHtml(peopleContactDisplayName(p))+'</h3>':'')+(p.role?'<p class="contact-view-role">'+escapeHtml(p.role)+'</p>':'')+'</div>'+renderContactActions(p)+'</header><div class="contact-view-communication">'+renderContactCommunication(p)+'</div>'+renderContactViewFields(item.fields)+'</article>';
-  }).join('')+'</div>'+(view.fields.length?'<section class="contact-view-common"><h3>'+(school?'School details':'Additional details')+'</h3>'+renderContactViewFields(view.fields)+'</section>':'')+(view.sources.length?'<div class="contact-view-import"><button type="button" class="ghost-action" data-contact-import-toggle aria-expanded="false">Import details</button><div data-contact-import-details hidden>'+renderContactViewFields(view.sources)+'</div></div>':'')+'<div class="contact-view-footer"><button type="button" class="ghost-action" data-contact-view-close>Close</button></div>';
+  dialog.setAttribute('aria-label',title);
+  const heading = school?'School contacts':person.category==='Regional Managers'?'Vendor':person.category==='Sales rep'?'Distributor':person.category;
+  body.innerHTML = '<div class="contact-view-intro"><span>'+escapeHtml(heading && heading!=='Other'?heading:'Contact')+'</span>' +
+    (school?'<p>'+people.length+' contact'+(people.length===1?'':'s')+'</p>':'')+'</div>' +
+    '<div class="contact-view-people">'+view.people.map(item=>{
+      const p = item.person;
+      const company = item.fields.find(field=>field.label==='Organization');
+      const role = p.role || (p.category==='Regional Managers'?'Regional manager':p.category==='Sales rep'?'Sales rep':'');
+      const communication = renderContactCommunication(p);
+      const territory = !school && ['Regional Managers','Sales rep'].includes(contactEditorCategory(p));
+      const details = item.fields.filter(field=>field!==company);
+      const secondary = territory ? details.filter(field=>['Address','Website','Groups'].includes(field.label)) : [];
+      const primary = details.filter(field=>!secondary.includes(field)).map(field=>
+        territory && field.label==='Location' ? {...field,label:'Territory / region'} : field);
+      return '<article class="contact-view-person"><header><div>' +
+        (school?'<h3>'+escapeHtml(peopleContactDisplayName(p))+'</h3>':'') +
+        (role?'<p class="contact-view-role">'+escapeHtml(role)+'</p>':'') +
+        (company?'<p class="contact-view-company">'+escapeHtml(company.value)+'</p>':'') +
+        '</div>'+renderContactActions(p)+'</header>' +
+        (communication?'<div class="contact-view-communication">'+communication+'</div>':'') +
+        renderContactViewFields(primary) +
+        (secondary.length?'<details class="contact-view-more"><summary>Additional details</summary>'+renderContactViewFields(secondary)+'</details>':'')+'</article>';
+    }).join('')+'</div>' +
+    (view.fields.length?'<section class="contact-view-common"><h3>'+(school?'School details':'Additional details')+'</h3>'+renderContactViewFields(view.fields)+'</section>':'') +
+    (view.sources.length?'<div class="contact-view-import"><button type="button" class="ghost-action" data-contact-import-toggle aria-expanded="false">Import details</button><div data-contact-import-details hidden>'+renderContactViewFields(view.sources)+'</div></div>':'') +
+    '<div class="contact-view-footer"><button type="button" class="ghost-action" data-contact-view-close>Close</button></div>';
   body.querySelector('[data-contact-view-close]').onclick=closePeopleContactView;
   body.querySelector('[data-contact-import-toggle]')?.addEventListener('click',event=>{
     const open=event.currentTarget.getAttribute('aria-expanded')!=='true';
@@ -201,7 +226,7 @@ function renderContactGroupButtons(directory) {
   if(!toolbar)return;
   toolbar.querySelectorAll('[data-contact-custom]').forEach(button=>button.remove());
   const known=new Set([...toolbar.querySelectorAll('[data-contact-filter]')].map(button=>normalizeOperatorKey(button.textContent)));
-  known.add('our team');known.add('distributor');known.add('vendor');known.add('operator / restaurant');known.add('other');
+  known.add('our team');known.add('distributor');known.add('vendor');known.add('operator / restaurant');known.add('other');known.add('sales rep');
   const groups=new Map();
   directory.forEach(person=>[...(person.groups || []),person.category].filter(Boolean).forEach(group=>{const key=normalizeOperatorKey(group);if(!known.has(key))groups.set(key,group);}));
   [...groups.values()].sort((a,b)=>a.localeCompare(b)).forEach(group=>{const button=document.createElement('button');button.type='button';button.dataset.contactFilter='group:'+group;button.dataset.contactCustom='true';button.textContent=group;button.setAttribute('aria-pressed',String(button.dataset.contactFilter===activeContactFilter));toolbar.append(button);});
@@ -212,7 +237,8 @@ function renderPeopleContacts() {
   const query=normalizeOperatorKey(document.querySelector('#peopleContactSearch')?.value || '');
   const directory=getPeopleDirectory(),model=window.foodBrokerContactDirectory;
   renderContactGroupButtons(directory);
-  const people=directory.filter(person=>person.category!=='Operator / Restaurant' || activeContactFilter==='school' && isSchoolContact(person)).filter(person=>contactMatchesFilter(person)).filter(person=>normalizeOperatorKey(model.searchText(person)).includes(query));
+  const savedOperators = new Set(peopleContacts.filter(p=>p.category==='Operator / Restaurant').map(p=>p.id));
+  const people=directory.filter(person=>person.category!=='Operator / Restaurant' || savedOperators.has(person.id) || activeContactFilter==='school' && isSchoolContact(person)).filter(person=>contactMatchesFilter(person)).filter(person=>normalizeOperatorKey(model.searchText(person)).includes(query));
   document.querySelectorAll('[data-contact-filter]').forEach(button=>button.setAttribute('aria-pressed',String(button.dataset.contactFilter===activeContactFilter)));
   const schools=model.groupSchools(people.filter(isSchoolContact)),fullSchools=new Map(model.groupSchools(directory).map(school=>[school.key,school])),others=people.filter(person=>!isSchoolContact(person));
   const count=document.getElementById('contactMatchCount');
@@ -244,25 +270,154 @@ function deletePeopleContact(key) {
 function renderContactExtraField(field = {}) {
   return `<div class="contact-extra-field"><label><span>Detail name</span><input data-extra-label value="${escapeAttribute(String(field.label || ''))}" maxlength="160" placeholder="Column name" /></label><label><span>Value</span><textarea data-extra-value rows="2" maxlength="10000">${escapeHtml(String(field.value == null ? '' : field.value))}</textarea></label><button type="button" class="contact-icon-action contact-delete" data-remove-extra aria-label="Remove detail" title="Remove detail">${icons.trash}</button></div>`;
 }
+const contactCategories = [
+  ['Regional Managers','Regional manager','Vendor and territory'],
+  ['Sales rep','Sales rep','Distributor and territory'],
+  ['School','School contact','School or district'],
+  ['Vendor','Vendor contact','Manufacturer or brand'],
+  ['Distributor','Distributor contact','Buyer or category manager'],
+  ['Admin Contact','Admin contact','Office or program support'],
+  ['Our team','Our team','Pierce Cartwright staff'],
+  ['Operator / Restaurant','Operator contact','Person at a restaurant or facility'],
+  ['Other','Other contact','Any other role']
+];
+function contactEditorCategory(person) {
+  if (['Regional Managers','Sales rep','School'].includes(person.category)) return person.category;
+  if (isSchoolContact(person)) return 'School';
+  if (contactMatchesFilter(person,'regional')) return 'Regional Managers';
+  if (isSalesRepFor(person,'all')) return 'Sales rep';
+  return person.category || 'Other';
+}
+function contactLayout(category) {
+  const school = category === 'School';
+  const labels = {name:'Name',organization:'Company / organization',role:'Job title',email:'Email',
+    phone:'Phone',schoolName:'School name',location:'Location',address:'Address',website:'Website',
+    groups:'Groups',notes:'Notes'};
+  const primary = ['name','organization','role','location','email','phone'];
+  if (school) {
+    Object.assign(labels,{schoolName:'School or district name',organization:'Organization (optional)',name:'Contact name (optional)',role:'Role / department'});
+    primary.splice(0,4,'schoolName','organization','name','role');
+    primary.push('location','address');
+  } else if (category === 'Regional Managers' || category === 'Sales rep') {
+    labels.organization = category === 'Sales rep' ? 'Distributor' : 'Vendor / company';
+    labels.location = 'Territory / region';
+  } else if (category === 'Admin Contact') {
+    labels.role = 'Role / responsibility';
+    primary[3] = 'groups';
+  } else if (category === 'Our team') {
+    labels.role = 'Role / department';
+    labels.location = 'Office / region';
+  } else if (category === 'Vendor' || category === 'Distributor') {
+    labels.organization = category === 'Vendor' ? 'Vendor / company' : 'Distributor';
+    primary[3] = 'website';
+  } else {
+    if (category === 'Operator / Restaurant') labels.organization = 'Restaurant / facility';
+    primary.push('address','website');
+  }
+  primary.push('notes');
+  return {labels,primary,secondary:Object.keys(labels).filter(key=>!primary.includes(key))};
+}
+
 function openPeopleContactForm(person = {}) {
-  const selectedCategory=person.category;
-  person = { ...person, ...window.foodBrokerContactDirectory.normalizeContact(person), ...contactCommunicationFields(person) };
-  const category = selectedCategory ? person.category : activeContactFilter === 'school' ? 'School' : activeContactFilter === 'admin' ? 'Admin Contact' : 'Distributor';
-  const existing = peopleContacts.find(item => peopleContactKey(item) === peopleContactKey(person));
-  const dialog = createVisitDialog(existing ? 'Edit shared contact' : 'Save shared contact');
+  const model = window.foodBrokerContactDirectory;
+  const adding = !person.id && !person.name && !person.organization && !person.schoolName;
+  person = {...person,...model.normalizeContact(person),...contactCommunicationFields(person)};
+  const existing = adding ? null : peopleContacts.find(item=>peopleContactKey(item)===peopleContactKey(person));
+  const original = adding ? '' : contactEditorCategory(person);
+  const options = contactCategories.slice();
+  if (!options.some(([value])=>value===person.category)) options.push([person.category,person.category]);
+  const dialog = createVisitDialog(existing ? 'Edit shared contact' : 'Add shared contact');
+  dialog.classList.add('contact-editor');
+  dialog.setAttribute('aria-label',existing?'Edit shared contact':'Add shared contact');
   const body = dialog.querySelector('[data-visit-entry-body]');
-  body.innerHTML = `<p>Shared with your team. School contacts appear together under their school name.</p><form><div class="field-grid">${['name','organization','role','email','phone','schoolName','location','address','website'].map(key => `<label><span>${({name:'Name',organization:'Company / organization',role:'Role',email:'Email',phone:'Phone',schoolName:'School name (if applicable)',location:'Location',address:'Address',website:'Website'})[key]}</span><input name="${key}" type="${key === 'email' ? 'email' : key === 'phone' ? 'tel' : 'text'}" value="${escapeAttribute(person[key] || (key === 'organization' && window.foodBrokerContactDirectory.isSchool(person) ? window.foodBrokerContactDirectory.schoolName(person) : ''))}" ${key === 'organization' || key === 'name' && category !== 'School' && !window.foodBrokerContactDirectory.isSchool(person) ? 'required' : ''} /></label>`).join('')}<label><span>Contact type</span><select name="category">${[...new Set(['Distributor','Vendor','Our team','School','Admin Contact','Operator / Restaurant','Other',category])].map(value=>`<option${value===category?' selected':''}>${escapeHtml(value)}</option>`).join('')}</select></label><label><span>Groups (separate with commas)</span><input name="groups" value="${escapeAttribute((person.groups?.length?person.groups:activeContactFilter.startsWith('group:')?[activeContactFilter.slice(6)]:[]).join(', '))}" placeholder="Admin Contact, School, or a new group" /></label><label><span>Notes</span><textarea name="notes" rows="3" maxlength="10000">${escapeHtml(person.notes || '')}</textarea></label></div><details class="contact-extra-editor"${person.extraFields?.length?' open':''}><summary>Additional details${person.extraFields?.length?' ('+person.extraFields.length+')':''}</summary><p>Keep the original column names and values from your contact list.</p><div data-contact-extra-fields>${(person.extraFields || []).map(renderContactExtraField).join('')}</div><button type="button" data-add-extra class="ghost-action">+ Add detail</button></details><p role="alert" data-contact-error></p><div class="form-actions"><button class="primary-action" type="submit">Save contact</button></div></form>`;
-  attachContactValueSuggestions(body.querySelector('form'));
+  const defaults = {usfoods:'US Foods',sysco:'Sysco',pc:'Pierce Cartwright'};
+  if (adding && activeContactFilter.startsWith('group:')) person.groups = [activeContactFilter.slice(6)];
+  if (original==='School' && !person.schoolName) person.schoolName = model.schoolName(person);
+  const fields = Object.entries(contactLayout(original).labels).map(([key,label])=>{
+    const value = key==='groups' ? person.groups.join(', ') : person[key] || '';
+    const type = key==='email'?'email':key==='phone'?'tel':'text';
+    const control = key==='notes' ? '<textarea name="notes" rows="3" maxlength="10000">'+escapeHtml(value)+'</textarea>' :
+      '<input name="'+key+'" type="'+type+'" value="'+escapeAttribute(value)+'"'+(key==='groups'?' placeholder="Separate groups with commas"':'')+'>';
+    return '<label data-field="'+key+'"><span>'+label+'</span>'+control+'</label>';
+  }).join('');
+  body.innerHTML = '<section class="contact-chooser" hidden><h3>Choose a category</h3><p>Contacts are shared with your team.</p>' +
+    '<div class="contact-options">'+contactCategories.map(([value,label,hint])=>
+      '<button type="button" data-contact-category="'+escapeAttribute(value)+'"><strong>'+escapeHtml(label)+'</strong><span>'+escapeHtml(hint)+'</span></button>'
+    ).join('')+'</div></section>' +
+    '<form hidden><div class="contact-category-row"><label><span>Contact category</span><select name="category">'+
+    options.map(([value,label])=>'<option value="'+escapeAttribute(value)+'">'+escapeHtml(label)+'</option>').join('')+
+    '</select></label><p data-category-help></p></div>' +
+    '<div class="contact-fields" data-main-fields>'+fields+'</div>' +
+    '<details class="contact-extra-editor"><summary>Additional details'+(person.extraFields.length?' ('+person.extraFields.length+')':'')+'</summary>' +
+    '<div class="contact-fields" data-secondary-fields></div><div data-contact-extra-fields>'+person.extraFields.map(renderContactExtraField).join('')+'</div>' +
+    '<button type="button" data-add-extra class="ghost-action">+ Add detail</button></details>' +
+    '<p role="alert" data-contact-error></p><div class="form-actions"><button class="primary-action" type="submit">Save contact</button></div></form>';
+  const form = body.querySelector('form'), chooser = body.querySelector('.contact-chooser');
+  const labels = new Map([...form.querySelectorAll('[data-field]')].map(label=>[label.dataset.field,label]));
+  const {category,role,organization,schoolName} = form.elements;
+  const automatic = new Map();
+  if ((original==='Sales rep' && /^sales rep(?:resentative)?$/i.test(role.value)) ||
+      (original==='Regional Managers' && /^regional manager$/i.test(role.value))) automatic.set(role,role.value);
+  for (const control of [role,organization]) control.addEventListener('input',()=>automatic.delete(control));
+  function suggest(input,value) {
+    if (!input.value || input.value===automatic.get(input)) {
+      input.value = value;
+      automatic.set(input,value);
+    }
+  }
+  function selectCategory(value) {
+    chooser.hidden = true;
+    form.hidden = false;
+    category.value = value;
+    const layout = contactLayout(value), school = value==='School';
+    // Move the same controls, keeping unsaved values and autocomplete bindings.
+    for (const [key,label] of labels) label.querySelector('span').textContent = layout.labels[key];
+    form.querySelector('[data-main-fields]').append(...layout.primary.map(key=>labels.get(key)));
+    form.querySelector('[data-secondary-fields]').append(...layout.secondary.map(key=>labels.get(key)));
+    form.elements.namedItem('name').required = organization.required = !school;
+    schoolName.required = school;
+    organization.placeholder = school?'District or parent organization':'Choose or type a company';
+    form.querySelector('[data-category-help]').textContent = school ?
+      'Use the same school name to group people together.' : 'Shared with your team.';
+    if (adding || value!==original || automatic.size) {
+      suggest(role, value===original ? person.role : value==='Regional Managers'?'Regional Manager':value==='Sales rep'?'Sales rep':'');
+      if (adding) suggest(organization, value==='Our team'?'Pierce Cartwright':school?'':defaults[activeContactFilter] || '');
+    }
+    form.querySelector('[data-contact-error]').textContent = '';
+  }
+  attachContactValueSuggestions(form);
+  chooser.hidden = !adding;
+  if (adding) chooser.querySelector('button').autofocus = true;
+  if (!adding) selectCategory(original);
+  chooser.querySelectorAll('button').forEach(button=>button.onclick=()=>{
+    selectCategory(button.dataset.contactCategory);
+    form.querySelector('[data-main-fields] input').focus();
+  });
+  category.onchange = () => selectCategory(category.value);
   body.querySelector('[data-add-extra]').onclick=()=>body.querySelector('[data-contact-extra-fields]').insertAdjacentHTML('beforeend',renderContactExtraField());
   body.querySelector('[data-contact-extra-fields]').addEventListener('click',event=>{const button=event.target.closest('[data-remove-extra]');if(button)button.closest('.contact-extra-field').remove();});
   body.querySelector('form').onsubmit = event => {
     event.preventDefault();
     body.querySelector('[data-contact-error]').textContent = '';
     const values = Object.fromEntries(new FormData(event.currentTarget));
+    if (values.category==='School') {
+      values.schoolName = values.schoolName.trim();
+      if (!values.schoolName) {body.querySelector('[data-contact-error]').textContent='Enter a school or district name.';return;}
+      if (!values.organization.trim()) values.organization = values.schoolName;
+    } else if (!values.organization.trim() || !values.name.trim()) {
+      body.querySelector('[data-contact-error]').textContent='Enter the name and organization.';return;
+    }
+    // Preserve imported categories when they still give the selected layout.
+    // A custom title may no longer identify the person as a rep or manager.
+    const groups = values.groups.split(',').map(value=>value.trim()).filter(Boolean);
+    if (values.category===original && contactEditorCategory({...values,groups,category:person.category})===original) {
+      values.category = person.category;
+    }
     const extraFields=[...body.querySelectorAll('.contact-extra-field')].map(row=>({label:row.querySelector('[data-extra-label]').value.trim(),value:row.querySelector('[data-extra-value]').value})).filter(field=>field.label || field.value);
     if(extraFields.some(field=>!field.label)){body.querySelector('[data-contact-error]').textContent='Give each additional detail a name.';return;}
-    const next = normalizePeopleContact({ ...person, ...existing, ...values, id:existing?.id || crypto.randomUUID(), groups:values.groups.split(',').map(value=>value.trim()).filter(Boolean), extraFields, name: values.name.trim(), organization: values.organization.trim(), updatedAt: new Date().toISOString(), previousNames: [...(existing?.previousNames || []), ...(person.name && person.name !== values.name.trim() ? [person.name] : [])] });
-    if(!next.name.trim() && !(window.foodBrokerContactDirectory.isSchool(next) && window.foodBrokerContactDirectory.schoolName(next))){body.querySelector('[data-contact-error]').textContent='Enter a contact name, or a school name for school details.';return;}
+    const next = normalizePeopleContact({ ...person, ...existing, ...values, id:existing?.id || crypto.randomUUID(),
+      groups, extraFields, name: values.name.trim(), organization: values.organization.trim(), updatedAt: new Date().toISOString(),
+      previousNames: [...(existing?.previousNames || []), ...(person.name && person.name !== values.name.trim() ? [person.name] : [])] });
     const duplicate = peopleContacts.find(item => item.id !== existing?.id && peopleContactKey(item) === peopleContactKey(next));
     if (duplicate) { body.querySelector('[data-contact-error]').textContent = 'This person is already saved for that organization.'; return; }
     try { commitPeopleContacts(existing ? peopleContacts.map(item => item.id === existing.id ? next : item) : [...peopleContacts,next]); }
