@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
-const {dayItems,plusDays,feedbackId,displayTime} = require('../my-day.js');
+const {dayItems,plusDays,feedbackId,displayTime,followUpChanges} = require('../my-day.js');
 const {sharedRecipient,reminderFields} = require('../sample-follow-ups.js');
 const {merge} = require('../cloud-work-sync.js');
 const {today} = require('../task-date-parser.js');
@@ -31,6 +31,51 @@ test('Pinned, high priority and due to-dos appear once, without changing their d
   assert.deepEqual(ids(items),['late','due','pinned','high']);
   assert.deepEqual(tasks,before);
   assert.equal(items.filter(item=>item.overdue).length,1);
+});
+
+test('Finishing a lead follow-up keeps the pipeline stage, sample links and notes',()=>{
+  const lead = {id:'l',account:'Cafe',status:'Follow Up',due:yesterday,note:'Call back',sampleIds:['s']};
+  const [item] = agenda({leads:[lead]});
+  const done = followUpChanges(item,lead,day);
+  assert.deepEqual(done,{due:''});
+  assert.deepEqual(agenda({leads:[{...lead,...done}]}),[]);
+  assert.deepEqual(followUpChanges(item,lead,day,{date:tomorrow}),{due:tomorrow});
+  assert.equal(lead.due,yesterday);
+});
+
+test('Completing a to-do records its completion, including sample feedback',()=>{
+  const task = {id:feedbackId('s'),status:'In Progress',due:day,dueTime:'15:00',notes:'Keep'};
+  const [item] = agenda({tasks:[task]});
+  const changes = followUpChanges(item,task,day);
+  assert.equal(changes.status,'Done');
+  assert.ok(Number.isFinite(Date.parse(changes.completedAt)));
+  assert.deepEqual(agenda({tasks:[{...task,...changes}],leads:[{id:'l',sampleIds:['s']}],
+    orders:[{id:'s',status:'Delivered'}]}),[]);
+});
+
+test('Moving a pinned or important task respects its new date and time and preserves priority',()=>{
+  for (const props of [{myDay:day},{priority:'High'},{priority:'High',myDay:day},{}]) {
+    const task = {id:'move',due:yesterday,dueTime:'08:15',...props};
+    const [item] = agenda({tasks:[task]});
+    const moved = {...task,...followUpChanges(item,task,day,{date:tomorrow,time:'13:45'})};
+    assert.equal(moved.priority,task.priority);
+    assert.equal(moved.dueTime,'13:45');
+    assert.equal(moved.due,tomorrow);
+    assert.deepEqual(agenda({tasks:[moved]}),[]);
+    assert.deepEqual(ids(agenda({day:tomorrow,tasks:[moved]})),['move']);
+    assert.equal(agenda({day:plusDays(day,2),tasks:[moved]})[0].overdue,true);
+  }
+  assert.deepEqual(ids(agenda({tasks:[{id:'priority',priority:'High',due:tomorrow}]})),['priority']);
+});
+
+test('Actions skip changed schedules, closed or missing records and shared tracking items',()=>{
+  const task = {id:'t',due:day,dueTime:'11:00'};
+  const [item] = agenda({tasks:[task]});
+  for (const update of [{id:'other'},{due:tomorrow},{dueTime:'12:00'},{status:'Done'},{deletedAt:day},{archivedAt:day}]) {
+    assert.equal(followUpChanges(item,{...task,...update},day,{date:tomorrow}),null);
+  }
+  assert.equal(followUpChanges(item,undefined,day),null);
+  for (const type of ['visit','call','sample']) assert.equal(followUpChanges({...item,type},task,day),null);
 });
 
 test('Schedules combine personal appointments and selected visits in chronological order',()=>{

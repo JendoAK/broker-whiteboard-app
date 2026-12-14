@@ -160,6 +160,26 @@
     if (!prompt.open) prompt.showModal();
     return {actions,error};
   }
+  function saveReminder(orderId,date,{leadId,done=false,time=''}={}) {
+    const order = orderFor(orderId);
+    const lead = leadId ? leadById(leadId) : leadFor(orderId);
+    if (!order || !delivered(order.status) || taskFor(orderId) || (leadId && !links(lead).includes(orderId))) {
+      return 'The order or reminder changed. Check it again.';
+    }
+    const task = normalizeTodo({...reminderFields(feedbackId(orderId),order,lead,date),dueTime:time,
+      ...(done ? {status:'Done',completedAt:new Date().toISOString()} : {})});
+    const before = todos;
+    todos = [task,...todos];
+    if (!persistTodos()) {
+      todos = before;
+      return 'The reminder could not be saved. Please try again.';
+    }
+    refreshLinks();
+    renderTodoBoard();
+    updateTimelineSearchSuggestions();
+    if (elements.calendarDialog.open) renderCalendar();
+    return '';
+  }
   function offer(order) {
     const userId = currentId();
     if (!order || !userId || taskFor(order.id) || !delivered(order.status)) return;
@@ -173,24 +193,9 @@
       const button = action('', 'feedback-date', () => {
         if (currentId() !== userId) {prompt.close();return;}
         if (taskFor(order.id)) {prompt.close();return;}
-        const latest = orderFor(order.id);
-        if (!latest || !delivered(latest.status)) {
-          error.textContent = 'The order changed. Reopen it to check its status.';
-          return;
-        }
-        const task = normalizeTodo(reminderFields(feedbackId(order.id),latest,leadFor(order.id),date));
-        const before = todos;
-        todos = [task,...todos];
-        if (!persistTodos()) {
-          todos = before;
-          error.textContent = 'The reminder could not be saved. Choose a date to retry.';
-          return;
-        }
+        error.textContent = saveReminder(order.id,date);
+        if (error.textContent) return;
         prompt.close();
-        refreshLinks();
-        renderTodoBoard();
-        updateTimelineSearchSuggestions();
-        if (elements.calendarDialog.open) renderCalendar();
         const notice = node('div','feedback-notice','Feedback reminder added for '+formatDate(date));
         notice.setAttribute('role','status');
         const parent = document.activeElement?.closest('dialog[open]') || document.querySelector('dialog:modal') || document.body;
@@ -224,5 +229,5 @@
     done();
   }
   window.addEventListener('foodbrokerbase:workspace-leaving',()=>{request=null;prompt.close();prompt.replaceChildren();info.replaceChildren();});
-  window.leadSampleFlow = {prepare,capture,mountDetails,mountEditor,refreshLinks,saved,offer};
+  window.leadSampleFlow = {prepare,capture,mountDetails,mountEditor,refreshLinks,saved,offer,saveReminder};
 })();

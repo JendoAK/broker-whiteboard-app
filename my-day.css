@@ -49,14 +49,31 @@ body.auth-required:not(.auth-signed-in) .utility-actions > .day-open {display: n
 .day-group h3 {font-size: 13px; font-weight: 750; letter-spacing: .25px; margin: 15px 1px 7px; color: #45645d;}
 .day-group:first-child h3 {margin-top: 4px;}
 .day-group-overdue h3, .day-when.is-late {color: #a13b29;}
+.day-entry {
+  display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: center;
+  border: 1px solid var(--day-line); background: white;
+}
+.day-entry:first-of-type {border-radius: 10px 10px 0 0;}
+.day-entry:last-of-type {border-radius: 0 0 10px 10px;}
+.day-entry:only-of-type {border-radius: 10px;}
+.day-entry + .day-entry {margin-top: -1px;}
 .day-row {
   display: grid; grid-template-columns: 102px minmax(0,1fr) auto 12px; align-items: center; gap: 12px;
-  width: 100%; padding: 12px 15px; border: 1px solid var(--day-line); background: white; color: #233d39; text-align: left;
+  align-self: stretch; width: 100%; padding: 12px 15px; border: 0; border-radius: inherit;
+  background: transparent; color: #233d39; text-align: left;
 }
-.day-row:first-of-type {border-radius: 10px 10px 0 0;}
-.day-row:last-of-type {border-radius: 0 0 10px 10px;}
-.day-row:only-of-type {border-radius: 10px;}
-.day-row + .day-row {margin-top: -1px;}
+.day-actions, .day-shortcuts {display: flex; align-items: center; gap: 7px;}
+.day-entry .day-actions {padding: 8px 12px 8px 4px;}
+.day-actions button, .day-shortcuts button {
+  min-height: 36px; padding: 7px 11px; color: var(--day-teal); font-size: 13px; font-weight: 700;
+  background: white; border: 1px solid #aac3ba; border-radius: 7px; white-space: nowrap;
+}
+.day-actions button:hover, .day-shortcuts button:hover {background: #edf6f1; border-color: var(--day-teal);}
+.day-actions .day-primary {color: white; background: var(--day-teal); border-color: var(--day-teal);}
+.day-actions .day-primary:hover {color: white; background: var(--day-ink);}
+.day-result {display: block; color: var(--day-teal); font-size: 13px; line-height: 1.35;}
+.day-result.is-error {color: #963d2a;}
+.day-footer button {flex: none;}
 .day-description {display: grid; gap: 4px; min-width: 0; overflow-wrap: anywhere;}
 .day-description strong {font-size: 15px; line-height: 1.25;}
 .day-description small {color: #526965; font-size: 12px; line-height: 1.3;}
@@ -107,6 +124,15 @@ body.auth-required:not(.auth-signed-in) .utility-actions > .day-open {display: n
 .feedback-date strong {font-size: 16px;}
 .feedback-date small {font-size: 12px;}
 .feedback-skip {display: block; margin: 9px 20px 16px auto;}
+.day-scheduler form {display: grid; gap: 13px; padding: 10px 20px 0;}
+.day-fields {display: flex; gap: 12px; flex-wrap: wrap;}
+.day-fields label {display: grid; gap: 5px; flex: 1 1 155px; color: var(--day-ink); font-size: 13px; font-weight: 700;}
+.day-fields input {width: 100%; min-width: 0; min-height: 42px; font: inherit; font-size: 16px; font-weight: 500;
+  color: var(--day-ink); border: 1px solid #aac3ba; border-radius: 7px; padding: 7px; background: white;}
+.day-shortcuts button {flex: 1; padding-inline: 5px; font-size: 12px;}
+.day-scheduler .feedback-error {margin: 0;}
+.day-scheduler .day-actions {justify-content: end; border-top: 1px solid var(--day-line); padding-top: 14px;}
+.day-scheduler .day-actions button {min-width: 90px; min-height: 40px;}
 .feedback-notice {position: fixed; bottom: 14px; z-index: 99999; left: 50%; transform: translateX(-50%); width: max-content; max-width: 90vw; background: #174b43; color: white; font-size: 14px; padding: 12px 18px; border-radius: 9px; box-shadow: 0 4px 20px #22363333; pointer-events: none;}
 @media (max-width: 680px) {
   .day-panel {width: calc(100vw - 16px); max-width: none; max-height: 94dvh; border-radius: 12px;}
@@ -117,6 +143,11 @@ body.auth-required:not(.auth-signed-in) .utility-actions > .day-open {display: n
   .day-filter .day-icon {display: none;}
   .day-filter b {font-size: 16px;}
   .day-body {padding: 0 10px 10px;}
+  .day-entry {grid-template-columns: minmax(0,1fr);}
+  .day-entry .day-actions {padding: 0 10px 10px;}
+  .day-actions button {flex: 1; min-height: 41px;}
+  .day-scheduler form {padding: 10px 14px 14px;}
+  .day-shortcuts button {min-height: 40px;}
   .day-row {grid-template-columns: minmax(0,1fr) auto 10px; gap: 5px 8px; padding: 10px;}
   .day-description {grid-column: 1 / -1; grid-row: 2;}
   .day-description strong {font-size: 14px;}

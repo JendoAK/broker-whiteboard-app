@@ -1022,10 +1022,15 @@ elements.trackerTabs.forEach((button) => {
 document.querySelectorAll("[data-sample-quick]").forEach((button) => {
   button.addEventListener("click", () => {
     activeSampleQuickFilter = button.dataset.sampleQuick;
+    elements.sampleStatusFilter.value = "";
     renderSamples();
   });
 });
-[elements.sampleSearch, elements.sampleDateFilter, elements.sampleStatusFilter].forEach((control) => {
+elements.sampleStatusFilter.addEventListener("change", () => {
+  if (["ordered", "received"].includes(activeSampleQuickFilter)) activeSampleQuickFilter = "all";
+  renderSamples();
+});
+[elements.sampleSearch, elements.sampleDateFilter].forEach((control) => {
   control.addEventListener("input", renderSamples);
   control.addEventListener("change", renderSamples);
 });
@@ -4502,7 +4507,7 @@ function openSampleTrackerWindow() {
   elements.stockListsDialog.hidden = true;
   elements.marketVisitsDialog.hidden = true;
   document.body.classList.remove("todo-mode");
-  setActiveTrackerTab(activeTrackerTab);
+  setActiveTrackerTab("samples");
   elements.sampleTrackerDialog.hidden = false;
   elements.sampleTrackerDialog.scrollTop = 0;
 }
@@ -8193,6 +8198,9 @@ function openTimelineItem(type, id) {
 
 function setActiveTrackerTab(tab) {
   if (tab === "dot") tab = "samples";
+  if (tab === "samples" && (elements.sampleTrackerDialog.hidden || activeTrackerTab !== "samples")) {
+    resetSampleFilters("ordered");
+  }
   activeTrackerTab = ["samples", "dot", "nestle"].includes(tab) ? tab : "samples";
   elements.trackerTabs.forEach((button) => {
     const isActive = button.dataset.trackerTab === activeTrackerTab;
@@ -8338,7 +8346,9 @@ function updateSampleSummary() {
 
 function setActiveSampleQuickTile() {
   document.querySelectorAll("[data-sample-quick]").forEach((button) => {
-    button.classList.toggle("active-summary", button.dataset.sampleQuick === activeSampleQuickFilter);
+    const selected = button.dataset.sampleQuick === activeSampleQuickFilter;
+    button.classList.toggle("active-summary", selected);
+    button.setAttribute("aria-pressed", String(selected));
   });
 }
 
@@ -8422,11 +8432,15 @@ function deleteCurrentSample() {
 }
 
 function clearSampleFilters() {
+  resetSampleFilters("all");
+  renderSamples();
+}
+
+function resetSampleFilters(quickFilter) {
   elements.sampleSearch.value = "";
   elements.sampleDateFilter.value = "";
   elements.sampleStatusFilter.value = "";
-  activeSampleQuickFilter = "";
-  renderSamples();
+  activeSampleQuickFilter = quickFilter;
 }
 
 function handleSampleAttachmentFiles(event) {
