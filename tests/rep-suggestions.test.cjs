@@ -134,6 +134,69 @@ test('rep-only fields in the tracker and market visits never promote mixed call 
     assert.deepEqual(search('Chris'), []);
   }
   assert.ok(ctx.getPeopleDirectory().some(person => person.name === 'Daniel Guest'));
+  const directory = ctx.getPeopleDirectory();
+  const filtered = directory.filter(person=>ctx.contactMatchesFilter(person,'sales'));
+  assert.deepEqual(Array.from(filtered,p=>p.name),Array.from(ctx.getPeopleDirectory({repGroup:'all'}),p=>p.name));
+  assert.equal(ctx.contactEditorCategory(directory.find(p=>p.name==='Daniel Guest')),'Other');
+  assert.ok(!filtered.some(p=>['Chris Daniels','Daniel Manager','Daniel Former'].includes(p.name)));
+});
+
+test('Regional managers take priority over call-level vendor contacts regardless of visit order', () => {
+  const ctx = setup();
+  const visits = [
+    {attendees:[],vendor:'Acme',calls:[{salesReps:[],manufacturerContact:'A Manager'}],salesReps:[]},
+    {attendees:[],vendor:'Acme',visitorName:'A Manager',salesReps:[],calls:[]}
+  ];
+  ctx.peopleContacts.push({name:'B Manager',category:'Vendor',organization:'Bakery',role:'National sales manager',groups:['Regional Managers']});
+  for (const order of [visits,[...visits].reverse()]) {
+    ctx.marketVisits=order;
+    const managers=ctx.getPeopleDirectory().filter(p=>ctx.contactMatchesFilter(p,'regional'));
+    assert.deepEqual(Array.from(managers,p=>p.name),['A Manager','B Manager']);
+    assert.deepEqual(Array.from(ctx.getPeopleDirectory({contactRole:'regional'}),p=>p.name),['A Manager','B Manager']);
+    assert.ok(managers.every(p=>ctx.contactEditorCategory(p)==='Regional Managers'));
+    assert.equal(ctx.peopleContacts.at(-1).role,'National sales manager');
+  }
+});
+
+test('A school-only record stays accessible alongside a same-person import, without combining other districts or shared inboxes',()=>{
+  const ctx = setup();
+  const contact={name:'Alex Lee',email:'office@example.org',category:'School',organization:'North District'};
+  ctx.peopleContacts=[{...contact,id:'a'},{...contact,id:'b',organization:'',schoolName:'North District',category:'Other'},
+    {...contact,id:'c',organization:'South District'},{...contact,id:'d',name:'Chris East'}];
+  const directory=ctx.getPeopleDirectory().filter(p=>ctx.contactMatchesFilter(p,'school'));
+  assert.equal(directory.length,4);
+  const [north,south]=ctx.schoolDirectory(directory);
+  assert.deepEqual(Array.from(north.contacts,p=>p.id),['a','d']);
+  assert.deepEqual(Array.from(north.additional,p=>p.id),['b']);
+  assert.deepEqual(Array.from(south.contacts,p=>p.id),['c']);
+});
+
+test('Historic role labels and category filters agree with the form',()=>{
+  const ctx=setup();
+  for(const [person,category,filter] of [
+    [{category:'Regional Manager'},'Regional Managers','regional'],
+    [{role:'Regional Sales Mgr.'},'Regional Managers','regional'],
+    [{category:'Sales Representative'},'Sales rep','sales'],
+    [{category:'Vendor',role:'Buyer'},'Vendor','category:Vendor'],
+    [{category:'Operator / Restaurant'},'Operator / Restaurant','category:Operator / Restaurant'],
+    [{category:'Distributor',role:'District Manager'},'Distributor','category:Distributor'],
+    [{category:'Other'},'Other','category:Other']
+  ]) {
+    assert.equal(ctx.contactEditorCategory(person),category);
+    assert.equal(ctx.contactMatchesFilter(person,filter),true);
+  }
+});
+
+test('Empty operator contact slots never count as school contacts, but intentional school details stay visible',()=>{
+  const ctx=setup();
+  ctx.addressBook=[
+    {operation:'West School',primaryContact:{name:'  '},secondaryContact:{email:'',phone:''}},
+    {operation:'East School',primaryContact:{name:'Robin West'},secondaryContact:{}},
+    {operation:'South School',primaryContact:{phone:'555-0123'},secondaryContact:{}}
+  ];
+  ctx.peopleContacts=[{id:'one',schoolName:'North Academy',category:'School'}];
+  const schools=ctx.schoolDirectory(ctx.getPeopleDirectory());
+  assert.deepEqual(Array.from(schools,s=>[s.name,s.contacts.length]),[['East School',1],['North Academy',1],['South School',1]]);
 });
 
 test('vendor and regional manager lookups honor company aliases and explicit contacts over history', () => {

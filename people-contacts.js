@@ -58,7 +58,8 @@ function persistPeopleContacts() {
   renderPeopleContacts();
 }
 function isSalesRepFor(person, group) {
-  return (person.category === 'Sales rep' || /\bsales\s+rep(?:resentative)?\b/i.test(person.role)) &&
+  const explicit = [person.category,...(person.groups || [])].some(value=>/^sales\s+rep(?:resentative)?s?$/i.test(String(value || '').trim()));
+  return (explicit || /\bsales\s+rep(?:resentative)?\b/i.test(person.role)) &&
     (group === 'all' || contactMatchesFilter(person.organization ? {organization:person.organization} : person, group));
 }
 
@@ -97,40 +98,43 @@ function getPeopleDirectory({repGroup, contactRole, vendor} = {}) {
     if (deleted.some(item => peopleContactKey(item) === key || (!person.organization && person.name.trim() && normalizeOperatorKey(item.name) === normalizeOperatorKey(person.name)))) return;
     if (!result.has(key)) result.set(key, person);
   };
-  const inferred = [];
-  const addFromHistory = person => {
-    if (!scoped) add(person);
-    else if (matchesField(person)) inferred.push(person);
-  };
-  const addAssignedRep = (name, organization) => addFromHistory({ name, organization, role: 'Sales rep', category: 'Distributor' });
+  const assigned = [], visitors = [], callContacts = [], attendees = [];
+  const addAssignedRep = (name, organization) => assigned.push({ name, organization, role: 'Sales rep', category: 'Distributor' });
   peopleContacts.forEach(add);
-  add({ name: 'Pete McEnaney', organization: 'Sysco', category: 'Distributor', role: 'Sales rep' });
+  addAssignedRep('Pete McEnaney', 'Sysco');
   addressBook.filter(entry => !entry.archivedAt).forEach(entry => {
     normalizeStringList(entry.usfSalesRep).forEach(name => addAssignedRep(name, 'US Foods'));
     normalizeStringList(entry.syscoSalesRep).forEach(name => addAssignedRep(name, 'Sysco'));
-    [entry.primaryContact, entry.secondaryContact, ...(entry.contacts || [])].filter(Boolean).forEach(contact => add({ ...contact, organization: entry.operation, contact: [contact.email, contact.phone].filter(Boolean).join(' · '), category: 'Operator / Restaurant' }));
+    for (const contact of [entry.primaryContact,entry.secondaryContact,...(entry.contacts || [])]) {
+      // An empty operator slot isn't a school contact just because the
+      // operation has "School" in its name. Keep actual school-only details.
+      if (!contact || !(contact.extraFields?.length || [contact.name,contact.role,contact.email,contact.phone,
+        contact.schoolName,contact.address,contact.website,contact.location,contact.notes].some(value=>String(value || '').trim()))) continue;
+      add({...contact,organization:entry.operation,contact:[contact.email,contact.phone].filter(Boolean).join(' · '),category:'Operator / Restaurant'});
+    }
   });
   marketVisits.forEach(visit => {
     visit.attendees.forEach(add);
-    visit.calls.filter(call => call.manufacturerContact).forEach(call => addFromHistory({name:call.manufacturerContact,organization:visit.vendor,category:'Vendor',role:'Vendor contact'}));
-    if (visit.visitorName) addFromHistory({ name: visit.visitorName, organization: visit.vendor, role: 'Regional manager', category: 'Vendor' });
+    if (visit.visitorName) visitors.push({ name: visit.visitorName, organization: visit.vendor, role: 'Regional manager', category: 'Vendor' });
+    visit.calls.filter(call => call.manufacturerContact).forEach(call => callContacts.push({name:call.manufacturerContact,organization:visit.vendor,category:'Vendor',role:'Vendor contact'}));
     visit.salesReps.forEach(name => addAssignedRep(name, ''));
     // Call attendance is mixed. An attendee's name alone doesn't establish a sales role.
-    if (!scoped) visit.calls.flatMap(call => call.salesReps).forEach(name => addAssignedRep(name, ''));
+    if (!scoped) visit.calls.flatMap(call => call.salesReps).forEach(name => attendees.push({name,category:'Other'}));
   });
   cards.forEach(card => {
     normalizeStringList(card.salesRep).forEach(name => addAssignedRep(name, 'US Foods'));
     normalizeStringList(card.syscoSalesRep).forEach(name => addAssignedRep(name, 'Sysco'));
   });
-  if (scoped) {
-    // Old free-text assignments must not override a known contact's company or role.
-    const knownNames = new Set(peopleContacts.map(person => normalizeOperatorKey(person.name)));
-    for (const person of result.values()) knownNames.add(normalizeOperatorKey(person.name));
-    inferred.forEach(person => { if (!knownNames.has(normalizeOperatorKey(person.name))) add(person); });
-    return [...result.values()].filter(matchesField).sort((a, b) => a.name.localeCompare(b.name));
+  // Use the same evidence for the directory and the pickers. Saved roles take
+  // precedence over free text, and a visit's manager outranks a call contact.
+  const knownNames = new Set(peopleContacts.map(person=>normalizeOperatorKey(person.name)));
+  for (const person of result.values()) knownNames.add(normalizeOperatorKey(person.name));
+  for (const person of [...visitors,...assigned,...callContacts,...attendees]) {
+    if (!knownNames.has(normalizeOperatorKey(person.name))) add(person);
   }
-  const known = new Set([...result.values()].filter(p => p.organization && p.name.trim()).map(p => p.name.toLowerCase()));
-  return [...result.values()].filter(p => !p.name.trim() && window.foodBrokerContactDirectory.isSchool(p) || p.organization || !known.has(p.name.toLowerCase())).sort((a,b) => a.name.localeCompare(b.name));
+  const known = new Set([...result.values()].filter(p=>p.organization).map(p=>normalizeOperatorKey(p.name)));
+  return [...result.values()].filter(p=>p.organization || p.schoolName || !known.has(normalizeOperatorKey(p.name)))
+    .filter(matchesField).sort((a,b)=>a.name.localeCompare(b.name));
 }
 
 let activeContactFilter = 'all';
@@ -139,6 +143,9 @@ function isSchoolContact(person) {
 }
 function contactMatchesFilter(person, filter = activeContactFilter) {
   if (filter === 'sales') return isSalesRepFor(person,'all');
+  if (filter.startsWith('category:')) return contactEditorCategory(person)===filter.slice(9);
+  if (filter === 'regional' && [person.category,...(person.groups || []),person.role].some(value=>
+    /^regional\s+(?:sales\s+)?(?:mgr\.?|managers?)$/i.test(String(value || '').trim()))) return true;
   return window.foodBrokerContactDirectory.matchesGroup(person,filter);
 }
 function renderContactActions(person) {
@@ -166,21 +173,40 @@ function renderContactCommunication(person) {
     return '<div><span>'+escapeHtml(label)+'</span><strong>'+shown+'</strong></div>';
   }).join('');
 }
+// A school-only import and a second card can share a name and email.
+// Keep both editable, but count the person only once within that school.
+function schoolDirectory(directory) {
+  return window.foodBrokerContactDirectory.groupSchools(directory).map(group=>{
+    const seen = new Set(), contacts = [], additional = [];
+    for (const person of group.contacts) {
+      const name = normalizeOperatorKey(person.name), email = normalizeOperatorKey(person.email);
+      const key = name && email && JSON.stringify([name,email]);
+      if (key && seen.has(key)) {
+        additional.push(person);
+        continue;
+      }
+      if (key) seen.add(key);
+      contacts.push(person);
+    }
+    return {...group,contacts,additional};
+  });
+}
 function openPeopleContactView(key,school = false) {
   const model=window.foodBrokerContactDirectory,directory=getPeopleDirectory();
-  const group=school?model.groupSchools(directory).find(item=>item.key===key):null;
+  const group=school?schoolDirectory(directory).find(item=>item.key===key):null;
   const person=school?null:directory.find(item=>peopleContactKey(item)===key);
-  const people=group?group.contacts:person?[person]:[];
+  const people=group?[...group.contacts,...group.additional]:person?[person]:[];
   if (!people.length) return;
   closePeopleContactView();
   const title=group?group.name:peopleContactDisplayName(person),view=model.presentation(people,{title});
   const dialog=createVisitDialog(title);dialog.classList.add('contact-view-dialog');dialog.dataset.peopleContactView='true';peopleContactViewDialog=dialog;
   const body=dialog.querySelector('[data-visit-entry-body]');
   dialog.setAttribute('aria-label',title);
-  const heading = school?'School contacts':person.category==='Regional Managers'?'Vendor':person.category==='Sales rep'?'Distributor':person.category;
+  const category = school?'School':contactEditorCategory(person);
+  const heading = school?'School contacts':contactCategories.find(([key])=>key===category)?.[1] || category;
   body.innerHTML = '<div class="contact-view-intro"><span>'+escapeHtml(heading && heading!=='Other'?heading:'Contact')+'</span>' +
-    (school?'<p>'+people.length+' contact'+(people.length===1?'':'s')+'</p>':'')+'</div>' +
-    '<div class="contact-view-people">'+view.people.map(item=>{
+    (school?'<p>'+group.contacts.length+' contact'+(group.contacts.length===1?'':'s')+'</p>':'')+'</div>' +
+    '<div class="contact-view-people">'+view.people.map((item,index)=>{
       const p = item.person;
       const company = item.fields.find(field=>field.label==='Organization');
       const role = p.role || (p.category==='Regional Managers'?'Regional manager':p.category==='Sales rep'?'Sales rep':'');
@@ -190,7 +216,7 @@ function openPeopleContactView(key,school = false) {
       const secondary = territory ? details.filter(field=>['Address','Website','Groups'].includes(field.label)) : [];
       const primary = details.filter(field=>!secondary.includes(field)).map(field=>
         territory && field.label==='Location' ? {...field,label:'Territory / region'} : field);
-      return '<article class="contact-view-person"><header><div>' +
+      const card = '<article class="contact-view-person"><header><div>' +
         (school?'<h3>'+escapeHtml(peopleContactDisplayName(p))+'</h3>':'') +
         (role?'<p class="contact-view-role">'+escapeHtml(role)+'</p>':'') +
         (company?'<p class="contact-view-company">'+escapeHtml(company.value)+'</p>':'') +
@@ -198,6 +224,8 @@ function openPeopleContactView(key,school = false) {
         (communication?'<div class="contact-view-communication">'+communication+'</div>':'') +
         renderContactViewFields(primary) +
         (secondary.length?'<details class="contact-view-more"><summary>Additional details</summary>'+renderContactViewFields(secondary)+'</details>':'')+'</article>';
+      return group && index>=group.contacts.length ?
+        '<details class="contact-view-more"><summary>Additional record for '+escapeHtml(peopleContactDisplayName(p))+'</summary>'+card+'</details>' : card;
     }).join('')+'</div>' +
     (view.fields.length?'<section class="contact-view-common"><h3>'+(school?'School details':'Additional details')+'</h3>'+renderContactViewFields(view.fields)+'</section>':'') +
     (view.sources.length?'<div class="contact-view-import"><button type="button" class="ghost-action" data-contact-import-toggle aria-expanded="false">Import details</button><div data-contact-import-details hidden>'+renderContactViewFields(view.sources)+'</div></div>':'') +
@@ -228,6 +256,16 @@ function renderContactGroupButtons(directory) {
   const known=new Set([...toolbar.querySelectorAll('[data-contact-filter]')].map(button=>normalizeOperatorKey(button.textContent)));
   known.add('our team');known.add('distributor');known.add('vendor');known.add('operator / restaurant');known.add('other');known.add('sales rep');
   const groups=new Map();
+  const types = new Set(directory.map(contactEditorCategory));
+  for (const [value,label] of contactCategories) {
+    if (!['Vendor','Distributor','Operator / Restaurant','Other'].includes(value) || !types.has(value)) continue;
+    const button=document.createElement('button');
+    button.type='button';
+    button.dataset.contactFilter='category:'+value;
+    button.dataset.contactCustom='true';
+    button.textContent=label;
+    toolbar.append(button);
+  }
   directory.forEach(person=>[...(person.groups || []),person.category].filter(Boolean).forEach(group=>{const key=normalizeOperatorKey(group);if(!known.has(key))groups.set(key,group);}));
   [...groups.values()].sort((a,b)=>a.localeCompare(b)).forEach(group=>{const button=document.createElement('button');button.type='button';button.dataset.contactFilter='group:'+group;button.dataset.contactCustom='true';button.textContent=group;button.setAttribute('aria-pressed',String(button.dataset.contactFilter===activeContactFilter));toolbar.append(button);});
 }
@@ -238,11 +276,15 @@ function renderPeopleContacts() {
   const directory=getPeopleDirectory(),model=window.foodBrokerContactDirectory;
   renderContactGroupButtons(directory);
   const savedOperators = new Set(peopleContacts.filter(p=>p.category==='Operator / Restaurant').map(p=>p.id));
-  const people=directory.filter(person=>person.category!=='Operator / Restaurant' || savedOperators.has(person.id) || activeContactFilter==='school' && isSchoolContact(person)).filter(person=>contactMatchesFilter(person)).filter(person=>normalizeOperatorKey(model.searchText(person)).includes(query));
+  const people=directory.filter(person=>person.category!=='Operator / Restaurant' || savedOperators.has(person.id) ||
+    isSchoolContact(person) || activeContactFilter==='category:Operator / Restaurant')
+    .filter(person=>contactMatchesFilter(person))
+    .filter(person=>normalizeOperatorKey(model.searchText(person)).includes(query));
   document.querySelectorAll('[data-contact-filter]').forEach(button=>button.setAttribute('aria-pressed',String(button.dataset.contactFilter===activeContactFilter)));
-  const schools=model.groupSchools(people.filter(isSchoolContact)),fullSchools=new Map(model.groupSchools(directory).map(school=>[school.key,school])),others=people.filter(person=>!isSchoolContact(person));
+  const schools=schoolDirectory(people),fullSchools=new Map(schoolDirectory(directory).map(school=>[school.key,school])),others=people.filter(person=>!isSchoolContact(person));
   const count=document.getElementById('contactMatchCount');
-  if(count)count.textContent=people.length+(people.length===1?' contact':' contacts')+(schools.length?' · '+schools.length+' school'+(schools.length===1?'':'s'):'');
+  const total = others.length + schools.reduce((sum,school)=>sum+school.contacts.length,0);
+  if(count)count.textContent=total+(total===1?' contact':' contacts')+(schools.length?' · '+schools.length+' school'+(schools.length===1?'':'s'):'');
   panel.innerHTML=schools.map(match=>{
     const school=fullSchools.get(match.key) || match,names=school.contacts.map(person=>person.name).filter(Boolean),preview=names.slice(0,2).join(' · ')+(names.length>2?' +'+(names.length-2)+' more':'');
     return '<button class="contact-directory-card contact-school-card" type="button" data-open-school-key="'+escapeAttribute(school.key)+'" aria-haspopup="dialog" aria-label="View contacts for '+escapeAttribute(school.name)+'"><span class="contact-card-kind">School · '+school.contacts.length+' contact'+(school.contacts.length===1?'':'s')+'</span><strong>'+escapeHtml(school.name)+'</strong>'+(preview?'<span class="contact-card-preview">'+escapeHtml(preview)+'</span>':'')+'<span class="contact-card-open" aria-hidden="true">›</span></button>';
@@ -403,7 +445,7 @@ function openPeopleContactForm(person = {}) {
     if (values.category==='School') {
       values.schoolName = values.schoolName.trim();
       if (!values.schoolName) {body.querySelector('[data-contact-error]').textContent='Enter a school or district name.';return;}
-      if (!values.organization.trim()) values.organization = values.schoolName;
+      if (!values.organization.trim() && (!existing || existing.organization)) values.organization = values.schoolName;
     } else if (!values.organization.trim() || !values.name.trim()) {
       body.querySelector('[data-contact-error]').textContent='Enter the name and organization.';return;
     }

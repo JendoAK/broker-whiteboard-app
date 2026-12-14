@@ -169,13 +169,13 @@ dialog:is(.contact-view-dialog,.contact-editor) {
 .contact-options { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:11px; margin-top:18px; }
 .contact-options button {
   display:grid; text-align:left; gap:6px; align-content:center; position:relative;
-  background:#fffefa; padding:17px 27px 17px 16px; border:1px solid #b5ccc3; box-shadow:0 2px 0 #19483a0d;
+  background:#e2f3e4; padding:17px 27px 17px 16px; border:1px solid #abcbb3; box-shadow:0 2px 0 #19483a0d;
   min-height:94px; border-radius:10px; color:#164942; line-height:1.35; white-space:normal;
 }
 .contact-options button::after { content:'›'; position:absolute; right:12px; top:50%; transform:translateY(-50%); color:#497e72; font-size:24px; }
 .contact-options strong { font-size:17px; }
 .contact-options button span { font-size:14px; font-weight:500; color:#46625c; }
-.contact-options button:hover { background:#e5f2ea; border-color:#3f8679; }
+.contact-options button:hover { background:#cce9d3; border-color:#3f8679; }
 .contact-editor :is(button,select,summary):focus-visible { outline:3px solid #b6841d; outline-offset:2px; }
 .contact-category-row { display:flex; align-items:center; padding:12px 15px; border-radius:10px; background:#e1eee8; gap:20px; margin:0 0 16px; }
 .contact-category-row label { flex:1 0 45%; }
