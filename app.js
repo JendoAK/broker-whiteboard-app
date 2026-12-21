@@ -2708,7 +2708,10 @@ async function fetchCloudRowSummary() {
   if (teamError) throw teamError;
   const personalRows = (Array.isArray(personalData) ? personalData : []).map((row) => ({ ...row, scope: "personal" }));
   const teamRows = (Array.isArray(teamData) ? teamData : []).map((row) => ({ ...row, scope: "team" }));
-  return [...personalRows, ...teamRows];
+  // Stock is team-only. Older personal copies aren't read by getCloudSectionValue.
+  // Leave the other legacy rows available for tracker and visit migrations.
+  const sharedStock = teamRows.some(row => row.record_key === stockStorageKey);
+  return [...personalRows.filter(row => !sharedStock || row.record_key !== stockStorageKey), ...teamRows];
 }
 
 function getCloudRowFingerprint(rows = []) {
@@ -2771,18 +2774,30 @@ function cloudRowCacheKey(row) {
   return JSON.stringify([row.scope, row.record_key]);
 }
 
-async function downloadChangedCloudRows(client, user, summary, cache) {
+async function downloadChangedCloudRows(client, user, summary, cache, savedBases) {
   const result = new Map();
   for (const scope of ["personal", "team"]) {
-    const scoped = summary.filter(row => row.scope === scope);
-    const changed = scoped.filter(row => {
-      const cached = cache.get(cloudRowCacheKey(row));
-      return !cached || !row.updated_at || cached.updated_at !== row.updated_at;
-    });
-    scoped.forEach(row => {
-      const cached = cache.get(cloudRowCacheKey(row));
-      if (cached) result.set(cloudRowCacheKey(row), cached);
-    });
+    const changed = [];
+    for (const row of summary) {
+      if (row.scope !== scope) continue;
+      const key = cloudRowCacheKey(row);
+      const cached = cache.get(key);
+      if (row.updated_at && cached?.updated_at === row.updated_at) {
+        result.set(key, cached);
+        continue;
+      }
+      // Only reuse the signed-in user's confirmed stock snapshot. Pending
+      // edits are replayed separately, just as they are after a fresh download.
+      if (scope === "team" && row.record_key === stockStorageKey && row.updated_at) {
+        const base = savedBases?.get(stockStorageKey);
+        if (base?.journalVersion === 3 && base.version === row.updated_at &&
+            Array.isArray(base.value) && base.value.length && base.value.every(product => product?.id)) {
+          result.set(key, {...row, data: {value: base.value}});
+          continue;
+        }
+      }
+      changed.push(row);
+    }
     if (!changed.length) continue;
     let query = client.from(scope === "personal" ? "app_records" : "team_app_records")
       .select("record_key,data,updated_at")
@@ -2791,7 +2806,6 @@ async function downloadChangedCloudRows(client, user, summary, cache) {
     if (scope === "personal") query = query.eq("owner_id", user.id);
     const { data, error } = await query;
     if (error) throw error;
-    changed.forEach(row => result.delete(cloudRowCacheKey(row)));
     (data || []).forEach(row => {
       const scopedRow = { ...row, scope };
       result.set(cloudRowCacheKey(scopedRow), scopedRow);
@@ -2827,13 +2841,12 @@ async function loadCloudSections(options = {}) {
   try {
     recoverPendingTaskEdits(user);
     await syncSavedTeamInitials().catch(error => console.warn("Saved initials will retry on next sync:", error.message));
-    await correctPeteTeamRecords().catch(() => { peteCorrectionUser = ""; });
     const summary = options.summary || await fetchCloudRowSummary();
-    const [rows, savedBases] = await Promise.all([
-      downloadChangedCloudRows(client, user, summary, cloudRowCache),
-      Promise.all(trackedSections.map(async section => [section.key, await workCloudBases.get(user.id, section.key)]))
-    ]);
-    const workBasesForLoad = new Map(savedBases);
+    const workBasesForLoad = new Map(await Promise.all(trackedSections.map(async section =>
+      [section.key, await workCloudBases.get(user.id, section.key)])));
+    if(!sampleSyncUserValid(user))return false;
+    const rows = await downloadChangedCloudRows(client, user, summary, cloudRowCache,
+      options.reportErrors ? null : workBasesForLoad);
     if(!sampleSyncUserValid(user))return false;
     // A manual upload may run while this download is waiting on the network.
     // Its response supersedes this older snapshot even after its queue clears.

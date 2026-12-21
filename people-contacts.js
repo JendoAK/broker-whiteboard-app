@@ -524,30 +524,6 @@ function applyContactNameCorrections() {
   });
 }
 
-let peteCorrectionUser = '';
-async function correctPeteTeamRecords() {
-  const user = getCloudUser(); const client = getCloudClient();
-  if (!user || !client || !window.foodBrokerBaseAuth?.isSuperUser() || peteCorrectionUser === user.id) return;
-  for (const table of ['app_records','team_app_records']) {
-    let offset = 0;
-    while (true) {
-      const {data,error} = await client.from(table).select('id,data,updated_at,record_key').eq('record_type',table==='app_records'?cloudRecordType:teamCloudRecordType).order('id').range(offset,offset+99);
-      if (error) throw error;
-      for (const row of data || []) {
-        // Directory corrections use the normal version-checked save path.
-        if (table === 'team_app_records' && ['broker-whiteboard-people-contacts','broker-whiteboard-address-book'].includes(row.record_key)) continue;
-        const corrected = correctContactNames(row.data);
-        if (JSON.stringify(corrected) === JSON.stringify(row.data)) continue;
-        const saved = await client.from(table).update({data:{...corrected,syncProtocol:3,syncWriteBase:row.updated_at}}).eq('id',row.id).eq('updated_at',row.updated_at).select('id');
-        if (saved.error || !saved.data?.length) throw saved.error || new Error('A record changed during name correction; retry on next sync.');
-      }
-      if ((data || []).length < 100) break;
-      offset += 100;
-    }
-  }
-  peteCorrectionUser = user.id;
-}
-
 function setContactsView(view) {
   const contacts = view === 'contacts';
   document.getElementById('operatorsView').hidden = contacts;
