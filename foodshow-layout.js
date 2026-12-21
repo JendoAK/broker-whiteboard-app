@@ -44,6 +44,7 @@ function foodshowVendorStatusOptions(status) {
 
 function renderFoodshowVendors(visit) {
   const vendors = [...visit.participatingVendors].sort((a, b) => a.vendor.localeCompare(b.vendor));
+  const hasAttendingVendors = vendors.some(entry => entry.status === "confirmed");
   const counts = [
     ["confirmed", "confirmed"],
     ["invited", "invited"],
@@ -83,7 +84,10 @@ function renderFoodshowVendors(visit) {
   return `<section class="foodshow-roster" aria-labelledby="foodshowRosterHeading">
     <div class="foodshow-section-heading">
       <div><h3 id="foodshowRosterHeading">Participating vendors</h3>${counts.length ? `<p>${counts.join(" · ")}</p>` : ""}</div>
-      <button class="primary-action" type="button" data-foodshow-vendor-add>+ Add vendor</button>
+      <div class="market-section-actions">
+        <button class="edit-card" type="button" data-foodshow-vendor-print${hasAttendingVendors ? "" : ' disabled title="Mark a vendor Confirmed attending to print."'}>Print attending vendors</button>
+        <button class="primary-action" type="button" data-foodshow-vendor-add>+ Add vendor</button>
+      </div>
     </div>
     <p class="foodshow-roster-error" data-foodshow-vendor-error role="alert" hidden></p>
     ${rows ? `<div class="foodshow-roster-labels" aria-hidden="true">
@@ -107,6 +111,7 @@ function saveFoodshowVendors(visit, vendors, errorMessage) {
 }
 
 function bindFoodshowVendors(panel, visitId) {
+  panel.querySelector("[data-foodshow-vendor-print]").onclick = () => printFoodshowVendors(visitId);
   panel.querySelector("[data-foodshow-vendor-add]").onclick = () => openFoodshowVendor(visitId);
   panel.querySelectorAll("[data-foodshow-vendor-edit]").forEach(button => {
     button.onclick = () => openFoodshowVendor(visitId, button.dataset.foodshowVendorEdit);
@@ -134,6 +139,59 @@ function bindFoodshowVendors(panel, visitId) {
       }
     };
   });
+}
+
+function printFoodshowVendors(visitId) {
+  const visit = marketVisits.find(item => item.id === visitId && item.type === "foodshow");
+  if (!visit) return;
+  const attending = visit.participatingVendors.filter(entry => entry.status === "confirmed");
+  if (!attending.length) return;
+  attending.sort((a, b) => {
+    if (Boolean(a.boothNumber) !== Boolean(b.boothNumber)) return a.boothNumber ? -1 : 1;
+    return a.boothNumber.localeCompare(b.boothNumber, undefined, { numeric: true, sensitivity: "base" })
+      || a.vendor.localeCompare(b.vendor, undefined, { sensitivity: "base" });
+  });
+  const name = escapeHtml(visit.name || "Food show");
+  const details = [formatDateRange(visit.startDate, visit.endDate), visit.location].filter(Boolean).join(" · ");
+  const rows = attending.map(entry => `<tr>
+    <th scope="row">${escapeHtml(entry.vendor)}</th>
+    <td>${escapeHtml(entry.boothNumber || "Unassigned")}</td>
+    <td>${escapeHtml(entry.boothStaff || "Unassigned")}</td>
+  </tr>`).join("");
+  openPrintWindow(`<!doctype html>
+    <html lang="en">
+      <head>
+        <meta charset="utf-8" />
+        <title>${name} · Attending vendors</title>
+        <style>
+          @page { size: letter portrait; margin: 0.6in; }
+          @media screen { body { max-width: 8in; margin: 24px auto; padding: 0 18px; } }
+          body { color: #191919; font: 11pt/1.35 Arial, sans-serif; }
+          header { margin-bottom: 16px; break-after: avoid; }
+          h1 { margin: 0 0 4px; font-size: 20pt; overflow-wrap: anywhere; }
+          p { margin: 4px 0; overflow-wrap: anywhere; }
+          table { width: 100%; border-collapse: collapse; table-layout: fixed; text-align: left; }
+          .vendor-column { width: 38%; }
+          .booth-column { width: 20%; }
+          thead { display: table-header-group; }
+          tr { break-inside: avoid; }
+          th, td { padding: 7px 8px; border: 1px solid #777; vertical-align: top; overflow-wrap: anywhere; }
+          thead th { background: #eee; }
+        </style>
+      </head>
+      <body>
+        <header>
+          <h1>${name}</h1>
+          ${details ? `<p>${escapeHtml(details)}</p>` : ""}
+          <p>${attending.length} confirmed attending vendor${attending.length === 1 ? "" : "s"}</p>
+        </header>
+        <table aria-label="Confirmed attending vendors">
+          <colgroup><col class="vendor-column" /><col class="booth-column" /><col /></colgroup>
+          <thead><tr><th scope="col">Vendor</th><th scope="col">Booth number</th><th scope="col">Who’s covering the booth</th></tr></thead>
+          <tbody>${rows}</tbody>
+        </table>
+      </body>
+    </html>`, { logoChosen: true });
 }
 
 function openFoodshowVendor(visitId, vendorId = "") {
