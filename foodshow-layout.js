@@ -1,5 +1,198 @@
 "use strict";
 
+const foodshowVendorStatuses = {
+  pending: "Awaiting update",
+  invited: "Invited",
+  confirmed: "Confirmed attending",
+  declined: "Not attending"
+};
+const foodshowVendorChecklist = {
+  saveTheDateEmailed: "Save the date emailed",
+  productsConfirmed: "Products confirmed",
+  posSubmitted: "POS submitted",
+  electricSubmitted: "Electric submitted"
+};
+
+function normalizeFoodshowVendors(value) {
+  if (!Array.isArray(value)) return [];
+  const vendors = new Map();
+  for (const entry of value) {
+    const vendor = normalizeVendorName(entry?.vendor);
+    if (!vendor) continue;
+    // The same vendor gets the same row ID when two people add it to a show.
+    const id = vendor.normalize("NFKC").replace(/[‘’]/g, "'").replace(/\s+/g, " ").toLowerCase();
+    vendors.set(id, {
+      id,
+      vendor,
+      status: Object.hasOwn(foodshowVendorStatuses, entry.status) ? entry.status : "pending",
+      manager: String(entry.manager || "").trim(),
+      notes: String(entry.notes || "").trim(),
+      boothNumber: String(entry.boothNumber ?? "").trim(),
+      boothStaff: String(entry.boothStaff || "").trim(),
+      ...Object.fromEntries(Object.keys(foodshowVendorChecklist)
+        .filter(field => entry[field] === true).map(field => [field, true]))
+    });
+  }
+  return [...vendors.values()];
+}
+
+function foodshowVendorStatusOptions(status) {
+  return Object.entries(foodshowVendorStatuses).map(([value, label]) =>
+    `<option value="${value}"${value === status ? " selected" : ""}>${label}</option>`
+  ).join("");
+}
+
+function renderFoodshowVendors(visit) {
+  const vendors = [...visit.participatingVendors].sort((a, b) => a.vendor.localeCompare(b.vendor));
+  const counts = [
+    ["confirmed", "confirmed"],
+    ["invited", "invited"],
+    ["pending", "awaiting update"],
+    ["declined", "not attending"]
+  ].map(([status, label]) => {
+    const count = vendors.filter(entry => entry.status === status).length;
+    return count ? `${count} ${label}` : "";
+  }).filter(Boolean);
+  const checklistLabels = Object.entries(foodshowVendorChecklist);
+  const rows = vendors.map(entry => {
+    const name = escapeAttribute(entry.vendor);
+    const id = escapeAttribute(entry.id);
+    const checks = checklistLabels.map(([field, label]) => `<label class="foodshow-roster-check">
+      <input type="checkbox" data-foodshow-vendor-field="${field}" data-foodshow-vendor-id="${id}" aria-label="${label} for ${name}"${entry[field] ? " checked" : ""} />
+      <span>${label}</span>
+    </label>`);
+    return `<li class="foodshow-roster-row">
+      <div class="foodshow-roster-vendor">
+        <strong>${escapeHtml(entry.vendor)}</strong>
+        ${entry.manager ? `<small>Regional manager: ${escapeHtml(entry.manager)}</small>` : ""}
+        ${entry.notes ? `<small class="foodshow-prose">${escapeHtml(entry.notes)}</small>` : ""}
+      </div>
+      <div class="foodshow-roster-booth">
+        ${entry.boothNumber ? `<strong>Booth ${escapeHtml(entry.boothNumber)}</strong>` : '<small>No booth assigned</small>'}
+        ${entry.boothStaff ? `<small>Covering: ${escapeHtml(entry.boothStaff)}</small>` : ""}
+      </div>
+      <label class="foodshow-roster-coming"><span>Coming</span>
+        <select data-foodshow-vendor-field="status" data-foodshow-vendor-id="${id}" data-status="${entry.status}" aria-label="Coming status for ${name}">
+          ${foodshowVendorStatusOptions(entry.status)}
+        </select>
+      </label>
+      ${checks.join("")}
+      <button class="edit-card" type="button" data-foodshow-vendor-edit="${id}" aria-label="Edit ${name} participation">Edit</button>
+    </li>`;
+  }).join("");
+  return `<section class="foodshow-roster" aria-labelledby="foodshowRosterHeading">
+    <div class="foodshow-section-heading">
+      <div><h3 id="foodshowRosterHeading">Participating vendors</h3>${counts.length ? `<p>${counts.join(" · ")}</p>` : ""}</div>
+      <button class="primary-action" type="button" data-foodshow-vendor-add>+ Add vendor</button>
+    </div>
+    <p class="foodshow-roster-error" data-foodshow-vendor-error role="alert" hidden></p>
+    ${rows ? `<div class="foodshow-roster-labels" aria-hidden="true">
+      <span>Vendor</span><span>Booth assignment</span><span>Coming</span><span>Save the date emailed</span>
+      <span>Products confirmed</span><span>POS submitted</span><span>Electric submitted</span><span></span>
+    </div><ul class="foodshow-roster-list" role="list">${rows}</ul>` : '<p class="foodshow-empty">Add vendors as regional managers send their updates.</p>'}
+  </section>`;
+}
+
+function saveFoodshowVendors(visit, vendors, errorMessage) {
+  try {
+    updateMarketVisit(visit.id, { participatingVendors: vendors });
+    return true;
+  } catch (error) {
+    errorMessage.textContent = error.name === "QuotaExceededError"
+      ? "Browser storage is full. Free up space and try saving this vendor again."
+      : "Could not save this vendor change. Please try again.";
+    errorMessage.hidden = false;
+    return false;
+  }
+}
+
+function bindFoodshowVendors(panel, visitId) {
+  panel.querySelector("[data-foodshow-vendor-add]").onclick = () => openFoodshowVendor(visitId);
+  panel.querySelectorAll("[data-foodshow-vendor-edit]").forEach(button => {
+    button.onclick = () => openFoodshowVendor(visitId, button.dataset.foodshowVendorEdit);
+  });
+  panel.querySelectorAll("[data-foodshow-vendor-field]").forEach(control => {
+    control.onchange = () => {
+      const visit = marketVisits.find(item => item.id === visitId && item.type === "foodshow");
+      const { foodshowVendorId: id, foodshowVendorField: field } = control.dataset;
+      const entry = visit?.participatingVendors.find(item => item.id === id);
+      if (!entry) return;
+      const checklistField = Object.hasOwn(foodshowVendorChecklist, field);
+      const value = checklistField ? control.checked : control.value;
+      if (!checklistField && (field !== "status" || !Object.hasOwn(foodshowVendorStatuses, value))) return;
+      const previousValue = checklistField ? Boolean(entry[field]) : entry.status;
+      if (previousValue === value) return;
+      const vendors = visit.participatingVendors.map(item =>
+        item.id === id ? { ...item, [field]: value } : item
+      );
+      if (saveFoodshowVendors(visit, vendors, panel.querySelector("[data-foodshow-vendor-error]"))) {
+        panel.querySelector(`[data-foodshow-vendor-id="${CSS.escape(id)}"][data-foodshow-vendor-field="${field}"]`)?.focus({ preventScroll: true });
+      } else if (checklistField) {
+        control.checked = Boolean(entry[field]);
+      } else {
+        control.value = entry.status;
+      }
+    };
+  });
+}
+
+function openFoodshowVendor(visitId, vendorId = "") {
+  const visit = marketVisits.find(item => item.id === visitId && item.type === "foodshow");
+  if (!visit) return;
+  const entry = visit.participatingVendors.find(item => item.id === vendorId);
+  if (vendorId && !entry) return;
+  const vendorChoices = window.foodBrokerVendors.options([
+    ...getVendorOptions(),
+    ...stockProducts.map(item => item.vendor),
+    ...eventProducts.map(item => item.vendor)
+  ]);
+  const editableFields = ["vendor", "status", "boothNumber", "boothStaff", "manager", "notes"];
+  const fields = `
+    <label><span>Vendor</span><input name="vendor" list="foodshowVendorNames" required maxlength="160" value="${escapeAttribute(entry?.vendor || "")}" /></label>
+    <datalist id="foodshowVendorNames">${vendorChoices.map(vendor => `<option value="${escapeAttribute(vendor)}"></option>`).join("")}</datalist>
+    <label><span>Status</span><select name="status">${foodshowVendorStatusOptions(entry?.status || "pending")}</select></label>
+    <div class="field-grid">
+      <label><span>Booth number</span><input name="boothNumber" maxlength="40" value="${escapeAttribute(entry?.boothNumber || "")}" /></label>
+      <label><span>Who’s covering the booth</span><input name="boothStaff" maxlength="160" value="${escapeAttribute(entry?.boothStaff || "")}" /></label>
+    </div>
+    <label><span>Regional manager (optional)</span><input name="manager" maxlength="160" value="${escapeAttribute(entry?.manager || "")}" /></label>
+    <label><span>Notes (optional)</span><textarea name="notes" maxlength="1000" rows="3">${escapeHtml(entry?.notes || "")}</textarea></label>
+    <p class="foodshow-roster-error" data-foodshow-vendor-error role="alert" hidden></p>
+    ${entry ? '<div><button class="edit-card" type="button" data-foodshow-vendor-remove>Remove vendor</button></div>' : ""}`;
+  const dialog = foodshowForm(entry ? "Edit vendor participation" : "Add participating vendor", fields, data => {
+    const current = marketVisits.find(item => item.id === visitId && item.type === "foodshow");
+    const original = current?.participatingVendors.find(item => item.id === vendorId);
+    if (!current || (vendorId && !original)) return showError("This entry is no longer available. Close this window to see the latest list.");
+    const draft = { ...original };
+    for (const field of editableFields) {
+      const value = data.get(field).trim();
+      if (!entry || value !== entry[field]) draft[field] = value;
+    }
+    const [saved] = normalizeFoodshowVendors([draft]);
+    if (!saved) return showError("Enter a vendor name.");
+    if (current.participatingVendors.some(item => item.id === saved.id && item.id !== vendorId)) {
+      return showError("This vendor is already on the list. Edit its existing entry.");
+    }
+    if (original && editableFields.every(field => original[field] === saved[field])) return true;
+    const vendors = current.participatingVendors.filter(item => item.id !== vendorId);
+    return saveFoodshowVendors(current, [...vendors, saved], errorMessage);
+  });
+  const errorMessage = dialog.querySelector("[data-foodshow-vendor-error]");
+  function showError(message) {
+    errorMessage.textContent = message;
+    errorMessage.hidden = false;
+    return false;
+  }
+  const remove = dialog.querySelector("[data-foodshow-vendor-remove]");
+  if (remove) remove.onclick = () => {
+    const current = marketVisits.find(item => item.id === visitId && item.type === "foodshow");
+    const existing = current?.participatingVendors.find(item => item.id === vendorId);
+    if (!existing) return showError("This entry is no longer available. Close this window to see the latest list.");
+    if (!confirm(`Remove ${existing.vendor} from this food show’s vendor list?`)) return;
+    if (saveFoodshowVendors(current, current.participatingVendors.filter(item => item.id !== vendorId), errorMessage)) dialog.close();
+  };
+}
+
 function normalizeFoodshowConversation(value) {
   const item = value || {};
   return { contactId: String(item.contactId || ''), contactOperatorId: String(item.contactOperatorId || ''), contactSlot: String(item.contactSlot || ''), operatorId: String(item.operatorId || ''), category: String(item.category || 'Other'), id: String(item.id || crypto.randomUUID()), name: String(item.name || ''), organization: String(item.organization || ''), role: String(item.role || ''), contact: String(item.contact || ''), notes: String(item.notes || ''), followUp: String(item.followUp || ''), interests: Array.isArray(item.interests) ? item.interests.map(product => ({ id: String(product.id || ''), description: String(product.description || ''), vendor: String(product.vendor || ''), distributor: String(product.distributor || ''), distributorNumber: String(product.distributorNumber || ''), apn: String(product.apn || ''), supc: String(product.supc || ''), manufacturerNumber: String(product.manufacturerNumber || '') })) : [] };
@@ -13,6 +206,7 @@ function renderFoodshow(panel, visit) {
   const groups = groupVisitProducts(products);
   panel.innerHTML = `<div class="foodshow-workspace" data-foodshow-visit="${escapeAttribute(visit.id)}">
     <header class="foodshow-hero market-detail-header"><div><h2>${escapeHtml(visit.name)}</h2><p>${escapeHtml([formatDateRange(visit.startDate, visit.endDate), [visit.startTime, visit.endTime].filter(Boolean).join(" – "), visit.location].filter(Boolean).join(' · '))}</p>${visit.foodshowAudience ? `<p>${escapeHtml(visit.foodshowAudience)}</p>` : ''}</div><div class="market-section-actions">${renderPersonalVisitCalendarButton(visit)}<button class="primary-action" type="button" data-table-planner>Table layouts</button><button class="edit-card" data-event-edit type="button">Edit event</button><button class="edit-card" type="button" data-foodshow-details>Edit audience</button><button class="edit-card" data-detail-print type="button">Print event</button><button class="edit-card" data-detail-close type="button">Back to events</button></div></header>
+    ${renderFoodshowVendors(visit)}
     <section class="foodshow-products"><div class="foodshow-section-heading"><div><h3>Products</h3><p class="event-product-list-help">Click a product for details or stock options.</p></div><div class="market-section-actions"><button class="primary-action" type="button" data-foodshow-products>+ Add products</button><button class="edit-card" type="button" data-market-print-products>Print product list</button></div></div>
     <p class="foodshow-save-status" role="status" data-foodshow-save-status></p>
     <div class="foodshow-table-scroll" tabindex="0" role="region" aria-label="Products and presentation plans"><table class="foodshow-table"><colgroup><col class="show-col-product"/><col class="show-col-prep"/><col class="show-col-recipe"/><col class="show-col-equipment"/><col class="show-col-notes"/><col class="show-col-status"/><col class="show-col-remove"/></colgroup><thead><tr><th scope="col">Product</th><th scope="col">Preparation</th><th scope="col">Recipe link / name</th><th scope="col">Equipment needed</th><th scope="col">Notes</th><th scope="col">Status</th><th scope="col"><span class="foodshow-sr-only">Remove</span></th></tr></thead>
@@ -24,6 +218,7 @@ function renderFoodshow(panel, visit) {
   panel.querySelector("[data-table-planner]").onclick = () => openEventTablePlanner(visit.id);
   bindMarketDetailActions(panel, visit);
   bindMarketEventActions(panel, visit);
+  bindFoodshowVendors(panel, visit.id);
   panel.querySelector('[data-foodshow-products]').onclick = () => openVisitProductsDialog(visit.id);
   panel.querySelector('[data-foodshow-details]').onclick = () => openFoodshowDetails(visit.id);
   panel.querySelector('[data-foodshow-new-conversation]').onclick = () => openFoodshowConversation(visit.id);

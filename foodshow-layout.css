@@ -9,6 +9,81 @@
 .foodshow-section-heading { margin: 18px 0; }
 .foodshow-section-heading h3 { margin: 3px 0; font-size: 23px; }
 .foodshow-section-heading p { margin: 5px 0; }
+.foodshow-roster {
+  container-type: inline-size;
+  margin: 14px 0 20px;
+  padding: 4px 16px 14px;
+  border: 1px solid #c9d9d1;
+  border-radius: 12px;
+  background: #fffdfa;
+}
+.foodshow-roster > .foodshow-empty {
+  margin: 0;
+  padding: 13px 14px;
+}
+.foodshow-roster-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.foodshow-roster-labels,
+.foodshow-roster-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(108px, .9fr) minmax(153px, .95fr) minmax(76px, .6fr) repeat(3, minmax(70px, .55fr)) 52px;
+  gap: 8px 10px;
+  align-items: center;
+  padding: 10px 8px;
+}
+.foodshow-roster-labels {
+  border-radius: 6px 6px 0 0;
+  background: #e5efea;
+  font-size: 14px;
+  font-weight: 700;
+}
+.foodshow-roster-row {
+  border-top: 1px solid #dce3dc;
+}
+.foodshow-roster-row:nth-child(even) { background: #f6f8f3; }
+.foodshow-roster-vendor,
+.foodshow-roster-booth { min-width: 0; overflow-wrap: anywhere; }
+.foodshow-roster-vendor small,
+.foodshow-roster-booth small { display: block; color: #50635c; margin-top: 3px; }
+.foodshow-roster-check { display: flex; align-items: center; gap: 7px; min-height: 36px; }
+.foodshow-roster-check input { width: 18px; height: 18px; margin: 0; accent-color: #246d69; flex-shrink: 0; }
+.foodshow-roster-check span,
+.foodshow-roster-coming span { display: none; }
+.foodshow-roster-row select {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 36px;
+  padding: 5px 8px;
+  border: 1px solid #b5c5ba;
+  border-radius: 6px;
+  background: #fff;
+  color: inherit;
+  font: inherit;
+  font-size: 14px;
+}
+.foodshow-roster-row select[data-status="invited"] { background: #fff2cd; }
+.foodshow-roster-row select[data-status="confirmed"] { background: #e2f1e5; }
+.foodshow-roster-row select[data-status="declined"] { background: #f0eeeb; }
+.foodshow-roster-error { color: #8d2820; margin: 0; }
+@container (max-width: 850px) {
+  .foodshow-roster-labels { display: none; }
+  .foodshow-roster-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .foodshow-roster-vendor, .foodshow-roster-booth, .foodshow-roster-coming { grid-column: 1 / -1; }
+  .foodshow-roster-check span, .foodshow-roster-coming span {
+    display: block;
+    color: #40544e;
+    font-size: 14px;
+    font-weight: 600;
+    line-height: 1.25;
+    letter-spacing: normal;
+    text-transform: none;
+  }
+  .foodshow-roster-coming span { margin-bottom: 4px; }
+  .foodshow-roster-row > button { justify-self: start; }
+}
 .foodshow-vendor { border: 1px solid #c9d9d1; border-radius: 14px; overflow: hidden; margin: 18px 0; background: #f6f9f5; }
 .foodshow-vendor > h4 { background: var(--show-teal); color: white; margin: 0; padding: 13px 18px; font-size: 17px; display: flex; justify-content: space-between; gap: 10px; }
 .foodshow-vendor > h4 span { font-size: 12px; font-weight: normal; align-self: center; }

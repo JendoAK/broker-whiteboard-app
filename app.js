@@ -1359,6 +1359,7 @@ function normalizeMarketVisit(visit) {
     tableLayout: normalizeTablePlanner(visit.tableLayout),
     foodshowFormat: String(visit.foodshowFormat || "Foodshow"),
     foodshowAudience: String(visit.foodshowAudience || ""),
+    ...(type === "foodshow" ? { participatingVendors: normalizeFoodshowVendors(visit.participatingVendors) } : {}),
     conversations: Array.isArray(visit.conversations) ? visit.conversations.map(normalizeFoodshowConversation) : [],
     operatorLinks: Array.isArray(visit.operatorLinks) ? visit.operatorLinks.map(normalizeMarketOperatorLink) : [],
     calls: Array.isArray(visit.calls) ? visit.calls.map(normalizeMarketCall) : [],
