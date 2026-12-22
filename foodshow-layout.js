@@ -86,6 +86,7 @@ function renderFoodshowVendors(visit) {
       <div><h3 id="foodshowRosterHeading">Participating vendors</h3>${counts.length ? `<p>${counts.join(" · ")}</p>` : ""}</div>
       <div class="market-section-actions">
         <button class="edit-card" type="button" data-foodshow-vendor-print${hasAttendingVendors ? "" : ' disabled title="Mark a vendor Confirmed attending to print."'}>Print attending vendors</button>
+        <button class="edit-card" type="button" data-foodshow-vendor-print-full${vendors.length ? "" : ' disabled title="Add a vendor to print the checklist."'}>Print full checklist</button>
         <button class="primary-action" type="button" data-foodshow-vendor-add>+ Add vendor</button>
       </div>
     </div>
@@ -112,6 +113,7 @@ function saveFoodshowVendors(visit, vendors, errorMessage) {
 
 function bindFoodshowVendors(panel, visitId) {
   panel.querySelector("[data-foodshow-vendor-print]").onclick = () => printFoodshowVendors(visitId);
+  panel.querySelector("[data-foodshow-vendor-print-full]").onclick = () => printFoodshowVendors(visitId, { fullChecklist: true });
   panel.querySelector("[data-foodshow-vendor-add]").onclick = () => openFoodshowVendor(visitId);
   panel.querySelectorAll("[data-foodshow-vendor-edit]").forEach(button => {
     button.onclick = () => openFoodshowVendor(visitId, button.dataset.foodshowVendorEdit);
@@ -141,53 +143,73 @@ function bindFoodshowVendors(panel, visitId) {
   });
 }
 
-function printFoodshowVendors(visitId) {
+function printFoodshowVendors(visitId, { fullChecklist = false } = {}) {
   const visit = marketVisits.find(item => item.id === visitId && item.type === "foodshow");
   if (!visit) return;
-  const attending = visit.participatingVendors.filter(entry => entry.status === "confirmed");
-  if (!attending.length) return;
-  attending.sort((a, b) => {
-    if (Boolean(a.boothNumber) !== Boolean(b.boothNumber)) return a.boothNumber ? -1 : 1;
-    return a.boothNumber.localeCompare(b.boothNumber, undefined, { numeric: true, sensitivity: "base" })
-      || a.vendor.localeCompare(b.vendor, undefined, { sensitivity: "base" });
-  });
+  const vendors = fullChecklist
+    ? [...visit.participatingVendors]
+    : visit.participatingVendors.filter(entry => entry.status === "confirmed");
+  if (!vendors.length) return;
+  const byVendor = (a, b) => a.vendor.localeCompare(b.vendor, undefined, { sensitivity: "base" });
+  if (fullChecklist) {
+    vendors.sort(byVendor);
+  } else {
+    vendors.sort((a, b) => {
+      if (Boolean(a.boothNumber) !== Boolean(b.boothNumber)) return a.boothNumber ? -1 : 1;
+      return a.boothNumber.localeCompare(b.boothNumber, undefined, { numeric: true, sensitivity: "base" })
+        || byVendor(a, b);
+    });
+  }
+  const columns = [
+    { label: "Vendor", width: fullChecklist ? 18 : 38 },
+    { label: "Booth number", width: fullChecklist ? 11 : 20, value: entry => entry.boothNumber || "Unassigned" },
+    { label: "Who’s covering the booth", width: fullChecklist ? 18 : 42, value: entry => entry.boothStaff || "Unassigned" }
+  ];
+  if (fullChecklist) {
+    columns.push({ label: "Coming", width: 13, value: entry => foodshowVendorStatuses[entry.status] });
+    for (const [field, label] of Object.entries(foodshowVendorChecklist)) {
+      columns.push({ label, width: 10, check: true, value: entry => entry[field] ? "Yes" : "No" });
+    }
+  }
+  const dataColumns = columns.slice(1);
   const name = escapeHtml(visit.name || "Food show");
   const details = [formatDateRange(visit.startDate, visit.endDate), visit.location].filter(Boolean).join(" · ");
-  const rows = attending.map(entry => `<tr>
+  const title = fullChecklist ? "Full vendor checklist" : "Attending vendors";
+  const vendorCount = `${vendors.length} ${fullChecklist ? "" : "confirmed attending "}vendor${vendors.length === 1 ? "" : "s"}`;
+  const summary = fullChecklist ? `${title} · ${vendorCount}` : vendorCount;
+  const rows = vendors.map(entry => `<tr>
     <th scope="row">${escapeHtml(entry.vendor)}</th>
-    <td>${escapeHtml(entry.boothNumber || "Unassigned")}</td>
-    <td>${escapeHtml(entry.boothStaff || "Unassigned")}</td>
+    ${dataColumns.map(column => `<td${column.check ? ' class="check-cell"' : ""}>${escapeHtml(column.value(entry))}</td>`).join("")}
   </tr>`).join("");
   openPrintWindow(`<!doctype html>
     <html lang="en">
       <head>
         <meta charset="utf-8" />
-        <title>${name} · Attending vendors</title>
+        <title>${name} · ${title}</title>
         <style>
-          @page { size: letter portrait; margin: 0.6in; }
-          @media screen { body { max-width: 8in; margin: 24px auto; padding: 0 18px; } }
-          body { color: #191919; font: 11pt/1.35 Arial, sans-serif; }
+          @page { size: letter ${fullChecklist ? "landscape" : "portrait"}; margin: 0.6in; }
+          @media screen { body { max-width: ${fullChecklist ? 10 : 8}in; margin: 24px auto; padding: 0 18px; } }
+          body { color: #191919; font: ${fullChecklist ? 10 : 11}pt/1.35 Arial, sans-serif; }
           header { margin-bottom: 16px; break-after: avoid; }
           h1 { margin: 0 0 4px; font-size: 20pt; overflow-wrap: anywhere; }
           p { margin: 4px 0; overflow-wrap: anywhere; }
           table { width: 100%; border-collapse: collapse; table-layout: fixed; text-align: left; }
-          .vendor-column { width: 38%; }
-          .booth-column { width: 20%; }
           thead { display: table-header-group; }
           tr { break-inside: avoid; }
-          th, td { padding: 7px 8px; border: 1px solid #777; vertical-align: top; overflow-wrap: anywhere; }
+          th, td { padding: 7px ${fullChecklist ? 6 : 8}px; border: 1px solid #777; vertical-align: top; overflow-wrap: anywhere; }
           thead th { background: #eee; }
+          .check-cell { text-align: center; }
         </style>
       </head>
       <body>
         <header>
           <h1>${name}</h1>
           ${details ? `<p>${escapeHtml(details)}</p>` : ""}
-          <p>${attending.length} confirmed attending vendor${attending.length === 1 ? "" : "s"}</p>
+          <p>${summary}</p>
         </header>
-        <table aria-label="Confirmed attending vendors">
-          <colgroup><col class="vendor-column" /><col class="booth-column" /><col /></colgroup>
-          <thead><tr><th scope="col">Vendor</th><th scope="col">Booth number</th><th scope="col">Who’s covering the booth</th></tr></thead>
+        <table aria-label="${fullChecklist ? title : "Confirmed attending vendors"}">
+          <colgroup>${columns.map(column => `<col style="width:${column.width}%" />`).join("")}</colgroup>
+          <thead><tr>${columns.map(column => `<th scope="col"${column.check ? ' class="check-cell"' : ""}>${escapeHtml(column.label)}</th>`).join("")}</tr></thead>
           <tbody>${rows}</tbody>
         </table>
       </body>
